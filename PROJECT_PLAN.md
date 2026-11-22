@@ -462,13 +462,18 @@ A retention job deletes Runs and Artifacts past the plan's retention window.
 | MCP server, recorder, runner | **TypeScript (Node 20+)**, official MCP TypeScript SDK, `playwright` / `@playwright/test` | Playwright is Node-native. Same language as the generated specs. `npx` distribution. |
 | Monorepo | pnpm workspaces | One repo, shared types (flow schema) |
 | Flow schema | Zod (TS) → JSON Schema | One schema validates YAML locally and payloads in the API |
-| Portal frontend | Next.js (App Router) + Tailwind | Fast to build. Share link pages render well. |
-| Portal API | Next.js route handlers in v1 (*open question: separate Go API, §16*) | Fewer moving parts in v1 |
-| Database | Postgres (managed: Neon or Supabase) | Relational data; simple |
+| Portal API | **Hono** on Node, with `@hono/zod-validator` and the Hono RPC client | One standalone API serves two clients: the MCP sync client and the portal frontend. One typed contract and the same Zod schemas from `packages/core`, end to end. Portable (Node, Bun or Cloudflare Workers). |
+| Portal frontend | **Vite + React**, TanStack Router + TanStack Query, Tailwind + shadcn/ui | The portal is mostly a logged-in dashboard with no server-rendering or SEO needs. A static SPA is simple and quick to build. |
+| Share pages | Server-rendered HTML from the Hono API | Quick to load, link previews (OG tags) work, no client app needed |
+| Landing page | Static page for v1; **Astro** later if marketing grows | Keeps the portal app focused |
+| ORM / migrations | **Drizzle** | Lightweight, SQL-first, TypeScript-native |
+| Database | Postgres (managed: Neon) | Relational data; simple |
 | Object storage | S3-compatible (Cloudflare R2) | Cheap storage for evidence; signed URLs |
-| Auth | Auth.js (GitHub, Google, email) | Standard |
+| Auth | **Better Auth** (GitHub, Google, email magic link) | Works with any framework and integrates with Hono |
 | Billing | Stripe Billing + Checkout | Standard |
-| Hosting | Vercel (portal) + Neon + R2 | Little operations work |
+| Hosting | API on Railway or Fly.io (Cloudflare Workers is an option later); frontend on Cloudflare Pages; Neon; R2 | Cheap, simple, no lock-in |
+
+**Decision record:** Next.js was considered and rejected. Its API routes are tied to the frontend, while our API has two clients (MCP and web). Server components add complexity a dashboard doesn't need, and it pulls toward Vercel. React Router v7, SvelteKit and NestJS were also considered; NestJS is too heavy for this size.
 
 ### 13.1 Repository layout (this repo)
 ```
@@ -481,7 +486,8 @@ refraction/
 │   ├── sync/          # portal client
 │   └── mcp/           # MCP server: tools, prompts, init/agent-rule writer (published package)
 ├── apps/
-│   └── portal/        # Next.js portal + API
+│   ├── api/           # Hono API: sync endpoints, portal data, auth, billing webhooks, share pages
+│   └── web/           # Vite + React portal (dashboard SPA)
 ├── examples/
 │   └── demo-app/      # sample app with seeded personas, used for e2e tests of Refraction itself
 ├── docs/
@@ -544,7 +550,7 @@ refraction/
 
 ## 17. Open questions
 
-1. **Portal API language:** keep it all TypeScript (Next.js route handlers) for v1, or a separate Go API? Recommendation: TypeScript in v1 for one language and shared schemas; revisit if the API grows.
+1. ~~**Portal API language and framework**~~ **Resolved (2026-11-22):** all TypeScript, with a Hono API and a Vite + React frontend (§13).
 2. **Pricing number:** $15, $19 or $29 for Pro? Decide from M2 beta interviews.
 3. **Dev server management:** should Refraction start the dev server if it isn't running, or only detect it? Recommendation: detect it in M1; starting it is optional, from config.
 4. **Frameworks at launch:** Next.js and Vite + React for sure. Which third: Laravel/Blade, Django, or SvelteKit?
