@@ -6,12 +6,15 @@
 - **Type:** docs
 
 ## Summary
+
 The repo now has the document-driven agent workflow adopted from the odysseus project, and the v1
 specification is split into the three core docs, with the agreed decisions recorded as
 ADR-0001 … ADR-0012. No code yet.
 
 ## Changes
+
 ### Docs / Infra
+
 1. Added `CLAUDE.md`: session-start reading, trivial vs non-trivial classification, the
    analysis → plan → implementation → close-out workflow with pauses, documentation rules,
    Refraction's product invariants, the skills index and the repo layout.
@@ -33,13 +36,16 @@ ADR-0001 … ADR-0012. No code yet.
    `.claude/settings.local.json`), `.editorconfig`, and `.gitattributes` (LF line endings).
 
 ## Verification
+
 1. Build: N/A (docs only)
 2. Lint/typecheck: N/A
 3. Tests: N/A. `new-doc-path.sh` was run and returned the expected path for this changelog.
 
 ## Breaking changes / migration
+
 The root `PROJECT_PLAN.md` and `IDEA_VALIDATION.md` no longer exist. Their content is in `docs/`.
 
 ## Follow-ups
+
 1. M0: write the analysis for the monorepo scaffold and the record → codegen → replay spike
    (including the lint, format and test tooling choice).

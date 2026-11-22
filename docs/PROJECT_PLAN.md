@@ -12,11 +12,12 @@ for people who build apps with coding agents and have no QA.
 > Playwright against your dev server, and makes your coding agent prove its feature works before
 > it says "done". The portal keeps your history, evidence and shareable reports.
 
-**Name and philosophy:** in Dota 2, Templar Assassin's *Refraction* blocks incoming hits
+**Name and philosophy:** in Dota 2, Templar Assassin's _Refraction_ blocks incoming hits
 automatically. Refraction blocks regressions the same way, during development and before the app
 is deployed anywhere (ADR-0002).
 
 ### 1.1 Target user
+
 - Solo builders and small teams who **build apps with coding agents** (Claude Code, Cursor, Codex,
   Windsurf, …)
 - **No QA engineer**, and often no tests at all
@@ -24,6 +25,7 @@ is deployed anywhere (ADR-0002).
 - Their app runs on a **local dev server** (`localhost`) while they build
 
 ### 1.2 Core promise
+
 1. "Tell me how your users use your app, or let me find out, and I'll turn it into tests you can read."
 2. "Every time your agent finishes a feature, your flows are re-checked automatically."
 3. "Nothing dangerous happens. Refraction never deletes, pays, or emails anyone for real."
@@ -33,6 +35,7 @@ is deployed anywhere (ADR-0002).
 _The user's vision, recorded verbatim in intent. Only the user changes this section._
 
 **Initial idea (2026-11-22)**
+
 - Name inspired by Dota 2: an item or ability that automatically blocks enemy spells. The
   application should automatically block bugs before an app is deployed to production.
 - **Purpose:** automated testing after development, by using the app's user interface the way a
@@ -51,6 +54,7 @@ _The user's vision, recorded verbatim in intent. Only the user changes this sect
   agent to show it.
 
 **v1 refinements by the user (2026-11-22)**
+
 - Build the **MCP for coding agents first**, with the angle "help people who build apps with
   coding agents, without QA, test their apps".
 - The **web portal** shows generated scenarios, runs, evidence and reports per account (and maybe
@@ -64,6 +68,7 @@ _The user's vision, recorded verbatim in intent. Only the user changes this sect
 ## 3. Goals
 
 v1 goals:
+
 1. From install to first passing flow in **under 15 minutes** on a typical Next.js or Vite app.
 2. Flows a non-tester can read and confirm.
 3. Generated tests that are **deterministic** (no LLM at run time) and live in the user's repo.
@@ -74,6 +79,7 @@ v1 goals:
 ## 4. Non-goals
 
 Deliberately cut from v1:
+
 - CI/CD integration (GitHub Actions, GitLab) (ADR-0006)
 - Testing deployed, staging or production URLs; cloud browsers; tunnels to localhost (ADR-0006)
 - Server-side LLM calls, AI triage, credits (ADR-0004, ADR-0010)
@@ -86,6 +92,7 @@ Deliberately cut from v1:
 ## 5. Feature scope
 
 ### 5.1 User journey (v1)
+
 1. **Install:** the user adds the MCP to their coding agent (one command or one config snippet).
 2. **Init:** `refraction_init` detects the framework and dev server URL, writes
    `.refraction/config.yaml`, creates the gitignored `.env.refraction`, and (with consent) adds the
@@ -110,34 +117,34 @@ Deliberately cut from v1:
 
 ### 5.2 Feature → milestone map
 
-| Feature | Milestone |
-|---|---|
-| Guarded browser, `refraction_act`, recorder → codegen → replay | M0 |
-| init, check_env, explore, flows CRUD and approve, record, run, classifier, local HTML report, guardrail layers 1–4, agent rule (Claude Code + Cursor) | M1 |
-| Heal flow, Codex support, beta fixes | M2 |
-| Portal: auth, API keys, sync, runs, run detail, flow mirror, share links, retention | M3 |
-| Billing (Free/Pro), landing page, docs, npm publish, MCP directory listings | M4 |
+| Feature                                                                                                                                               | Milestone |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| Browser session (no guardrails), `refraction_act`, recorder → codegen → replay, persona login setup flows                                              | M0        |
+| init, check_env, explore, flows CRUD and approve, record, run, classifier, local HTML report, guardrail layers 1–4, agent rule (Claude Code + Cursor) | M1        |
+| Heal flow, Codex support, beta fixes                                                                                                                  | M2        |
+| Portal: auth, API keys, sync, runs, run detail, flow mirror, share links, retention                                                                   | M3        |
+| Billing (Free/Pro), landing page, docs, npm publish, MCP directory listings                                                                           | M4        |
 
 ### 5.3 Monetization (ADR-0010)
 
-| Tier | Price (initial guess, validate in M2) | Includes |
-|---|---|---|
-| **Free** | $0 | Full local MCP (unlimited local runs, local HTML report). Portal: 1 project, 7 days of history, metadata only, no share links. |
-| **Pro** | ~$15–29/mo | Unlimited projects, 90 days of history, evidence upload (storage cap, e.g. 5 GB), share links, flow version history, trends |
-| **Team** (later) | Per seat | Shared projects, roles, comments, longer retention |
+| Tier             | Price (initial guess, validate in M2) | Includes                                                                                                                       |
+| ---------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| **Free**         | $0                                    | Full local MCP (unlimited local runs, local HTML report). Portal: 1 project, 7 days of history, metadata only, no share links. |
+| **Pro**          | ~$15–29/mo                            | Unlimited projects, 90 days of history, evidence upload (storage cap, e.g. 5 GB), share links, flow version history, trends    |
+| **Team** (later) | Per seat                              | Shared projects, roles, comments, longer retention                                                                             |
 
 Principles: the local MCP is never crippled (it's the distribution channel); users pay for
 convenience, memory and proof; no credits until there are cloud features that cost money.
 
 ## 6. Milestones
 
-| Milestone | Status | Scope | Exit criteria | Estimate |
-|---|---|---|---|---|
-| **M0: Spike** | Not started | Monorepo scaffold, demo app with seeded personas, guarded browser + `refraction_act` + record → codegen → replay. Prove "AI decides, Refraction records deterministically" in Claude Code. | One flow recorded by Claude Code and replayed green 10/10 times | 1–2 weeks |
-| **M1: MCP core** | Not started | Everything in §5.2 for M1 | Install → first green flow in under 15 min on 3 sample apps (Next.js, Vite + React, one other); zero guardrail misses on a destructive-action test app | 4–6 weeks |
-| **M2: Private beta** | Not started | 5–10 real users, heal flow, Codex support, fixes | ≥ 5 users with active flows after 2 weeks; ≥ 1 real bug caught per active user; price feedback collected | 3–4 weeks |
-| **M3: Portal** | Not started | Portal v1 (see ARCHITECTURE §2.6–2.7) | Beta users sync runs; share links used by at least 3 users | 3–4 weeks |
-| **M4: Public launch + billing** | Not started | Stripe, Free/Pro limits, landing, docs, npm publish | First paying users | 2 weeks |
+| Milestone                       | Status      | Scope                                                                                                                                                                                      | Exit criteria                                                                                                                                          | Estimate  |
+| ------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- |
+| **M0: Spike**                   | Automated proof passing; manual Claude Code demo pending (plan 00001) | Monorepo scaffold, demo app with seeded personas, browser session + `refraction_act` + record → codegen → replay. Guardrails moved to M1 (analysis 00002). Prove "AI decides, Refraction records deterministically" in Claude Code. | One flow recorded by Claude Code and replayed green 10/10 times                                                                                        | 1–2 weeks |
+| **M1: MCP core**                | Not started | Everything in §5.2 for M1                                                                                                                                                                  | Install → first green flow in under 15 min on 3 sample apps (Next.js, Vite + React, one other); zero guardrail misses on a destructive-action test app | 4–6 weeks |
+| **M2: Private beta**            | Not started | 5–10 real users, heal flow, Codex support, fixes                                                                                                                                           | ≥ 5 users with active flows after 2 weeks; ≥ 1 real bug caught per active user; price feedback collected                                               | 3–4 weeks |
+| **M3: Portal**                  | Not started | Portal v1 (see ARCHITECTURE §2.6–2.7)                                                                                                                                                      | Beta users sync runs; share links used by at least 3 users                                                                                             | 3–4 weeks |
+| **M4: Public launch + billing** | Not started | Stripe, Free/Pro limits, landing, docs, npm publish                                                                                                                                        | First paying users                                                                                                                                     | 2 weeks   |
 
 Total to public launch: about 3–4 months for 1–2 engineers.
 
@@ -148,29 +155,29 @@ persona and data-factory tooling.
 
 ### 6.1 Success metrics
 
-| Metric | v1 target |
-|---|---|
-| Time from install to first green flow | < 15 min (median) |
-| Activation: users with ≥ 3 active flows | ≥ 40% of installs that finish init |
-| Week-4 retention | ≥ 30% |
-| Share of runs started by the agent rule | ≥ 50% |
-| Real bugs caught per active user per month | ≥ 1 |
-| Flake rate of generated specs | < 3% |
-| Guardrail incidents (destructive action performed) | **0** |
-| Free → Pro conversion (after M4) | 2–5% |
+| Metric                                             | v1 target                          |
+| -------------------------------------------------- | ---------------------------------- |
+| Time from install to first green flow              | < 15 min (median)                  |
+| Activation: users with ≥ 3 active flows            | ≥ 40% of installs that finish init |
+| Week-4 retention                                   | ≥ 30%                              |
+| Share of runs started by the agent rule            | ≥ 50%                              |
+| Real bugs caught per active user per month         | ≥ 1                                |
+| Flake rate of generated specs                      | < 3%                               |
+| Guardrail incidents (destructive action performed) | **0**                              |
+| Free → Pro conversion (after M4)                   | 2–5%                               |
 
 ### 6.2 Risks
 
-| Risk | Mitigation |
-|---|---|
+| Risk                                                           | Mitigation                                                                                                       |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | TestSprite, Playwright's own agents or Momentic copy the angle | Win on experience for non-testers (plain-language flows, guardrails, agent self-check); stay close to beta users |
-| Quality depends on the user's model (ADR-0004) | Strict tool schemas, rich structured outputs, good prompts; deterministic codegen (ADR-0005) |
-| Shared test-user state makes runs flaky | Reset command, flows clean up after themselves, 1 worker by default, `flaky` class |
-| Guardrail false negatives | Layered defense; a dedicated "evil" test app in Refraction's own test suite; conservative defaults |
-| Guardrail false positives | Per-step approval; clear "blocked by guardrail" messages; configurable keywords |
-| Users never come back (no CI) | The agent rule is the trigger; measure agent-started runs; CI after v1 |
-| Evidence contains personal or secret data | Local by default; upload opt-in; retention limits; signed URLs |
-| Name or trademark conflict | Formal trademark search before M4 (§7) |
+| Quality depends on the user's model (ADR-0004)                 | Strict tool schemas, rich structured outputs, good prompts; deterministic codegen (ADR-0005)                     |
+| Shared test-user state makes runs flaky                        | Reset command, flows clean up after themselves, 1 worker by default, `flaky` class                               |
+| Guardrail false negatives                                      | Layered defense; a dedicated "evil" test app in Refraction's own test suite; conservative defaults               |
+| Guardrail false positives                                      | Per-step approval; clear "blocked by guardrail" messages; configurable keywords                                  |
+| Users never come back (no CI)                                  | The agent rule is the trigger; measure agent-started runs; CI after v1                                           |
+| Evidence contains personal or secret data                      | Local by default; upload opt-in; retention limits; signed URLs                                                   |
+| Name or trademark conflict                                     | Formal trademark search before M4 (§7)                                                                           |
 
 ## 7. Open questions
 
@@ -188,6 +195,7 @@ persona and data-factory tooling.
 
 ## Revision history
 
-| Date | Change | Ref |
-|---|---|---|
+| Date       | Change                                                                                                                                                       | Ref                                 |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------- |
 | 2026-11-22 | Initial project plan from the original idea, validation and v1 decisions; split from the root `PROJECT_PLAN.md` into PROJECT_PLAN / ARCHITECTURE / DECISIONS | analysis 00001, ADR-0001 … ADR-0012 |
+| 2026-11-22 | M0 status: automated proof passing, manual demo pending; guardrails moved from M0 to M1 | analysis 00002, plan 00001 |

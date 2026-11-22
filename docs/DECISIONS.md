@@ -5,21 +5,27 @@
 
 ## Index
 
-| ADR | Title | Status | Date |
-|---|---|---|---|
-| ADR-0001 | Document-driven agent workflow | Accepted | 2026-11-22 |
-| ADR-0002 | Product name: Refraction | Accepted | 2026-11-22 |
-| ADR-0003 | MCP first, for builders who use coding agents and have no QA | Accepted | 2026-11-22 |
-| ADR-0004 | AI reasoning runs in the user's coding agent; no LLM calls in v1 | Accepted | 2026-11-22 |
-| ADR-0005 | Deterministic codegen from recordings; the AI never writes test code | Accepted | 2026-11-22 |
-| ADR-0006 | Local execution only; the agent rule is the trigger; no CI in v1 | Accepted | 2026-11-22 |
-| ADR-0007 | User-provided test personas; credentials stay local | Accepted | 2026-11-22 |
-| ADR-0008 | Flow-based testing model | Accepted | 2026-11-22 |
-| ADR-0009 | Guardrails enforced in code, in layers | Accepted | 2026-11-22 |
-| ADR-0010 | Portal: opt-in sync; monetize retention and sharing, no credits | Accepted | 2026-11-22 |
-| ADR-0011 | All TypeScript in a pnpm monorepo | Accepted | 2026-11-22 |
-| ADR-0012 | Portal stack: Hono API + Vite React SPA | Accepted | 2026-11-22 |
-| ADR-0013 | Brand identity: blade-check mark and Templar palette | Accepted | 2026-11-22 |
+| ADR      | Title                                                                             | Status   | Date       |
+| -------- | --------------------------------------------------------------------------------- | -------- | ---------- |
+| ADR-0001 | Document-driven agent workflow                                                    | Accepted | 2026-11-22 |
+| ADR-0002 | Product name: Refraction                                                          | Accepted | 2026-11-22 |
+| ADR-0003 | MCP first, for builders who use coding agents and have no QA                      | Accepted | 2026-11-22 |
+| ADR-0004 | AI reasoning runs in the user's coding agent; no LLM calls in v1                  | Accepted | 2026-11-22 |
+| ADR-0005 | Deterministic codegen from recordings; the AI never writes test code              | Accepted | 2026-11-22 |
+| ADR-0006 | Local execution only; the agent rule is the trigger; no CI in v1                  | Accepted | 2026-11-22 |
+| ADR-0007 | User-provided test personas; credentials stay local                               | Accepted | 2026-11-22 |
+| ADR-0008 | Flow-based testing model                                                          | Accepted | 2026-11-22 |
+| ADR-0009 | Guardrails enforced in code, in layers                                            | Accepted | 2026-11-22 |
+| ADR-0010 | Portal: opt-in sync; monetize retention and sharing, no credits                   | Accepted | 2026-11-22 |
+| ADR-0011 | All TypeScript in a pnpm monorepo                                                 | Accepted | 2026-11-22 |
+| ADR-0012 | Portal stack: Hono API + Vite React SPA                                           | Accepted | 2026-11-22 |
+| ADR-0013 | Brand identity: blade-check mark and Templar palette                              | Accepted | 2026-11-22 |
+| ADR-0014 | Node support policy: minimum 22, develop on 24                                    | Accepted | 2026-11-22 |
+| ADR-0015 | Toolchain: Biome, Vitest, tsc, tsdown, pnpm scripts                               | Accepted | 2026-11-22 |
+| ADR-0016 | MCP TypeScript SDK v2                                                             | Accepted | 2026-11-22 |
+| ADR-0017 | Locators come from Playwright AI-snapshot refs and normalize() (refines ADR-0005) | Accepted | 2026-11-22 |
+| ADR-0018 | Personas log in through recorded login setup flows (refines ADR-0007)             | Accepted | 2026-11-22 |
+| ADR-0019 | Prefer role locators over text-based normalize() results (refines ADR-0017) | Accepted | 2026-11-22 |
 
 ## Log
 
@@ -41,6 +47,7 @@ after analysis and after the plan (see `CLAUDE.md`). Analyses, plans and changel
 All these documents are written through skills in `.claude/skills/`.
 
 **Alternatives considered**
+
 1. Ad-hoc docs and commit messages only: rejected; context gets lost between sessions.
 2. An external tracker (Linear, Notion): rejected; agents can't read it as easily as repo files.
 
@@ -64,6 +71,7 @@ The product is called **Refraction**, after Templar Assassin's Dota 2 ability th
 hits. The GitHub repo is `aryadhira/refraction`.
 
 **Alternatives considered**
+
 1. Spellward, Spellshield, Echoshell, Wardstone: clean but not chosen.
 2. Truesight: conflicts with BMC TrueSight (IT monitoring).
 3. Bulwark, Aegis, Sentry, Sentinel: crowded or close to big companies in the market.
@@ -87,6 +95,7 @@ The first product is an **MCP server** for people who build apps with coding age
 The portal is secondary: history, evidence and sharing (ADR-0010).
 
 **Alternatives considered**
+
 1. Portal first (paste a URL): rejected; it needs deployed apps, cloud browsers and tunnels, and it
    competes head-on with funded players.
 2. Both at once: rejected; too much scope for v1.
@@ -111,6 +120,7 @@ guardrails. The host agent (Claude Code, Cursor, Codex, …) does the reasoning 
 model.
 
 **Alternatives considered**
+
 1. Server-side LLM with Refraction's API key: rejected for v1; it needs credits, billing and abuse
    protection from day one. It's planned later as paid cloud features.
 
@@ -135,6 +145,7 @@ deterministically**. Specs are committed to the user's repo and replayed once be
 active. No LLM runs during test runs.
 
 **Alternatives considered**
+
 1. The LLM writes spec files directly (Playwright Generator style): rejected; non-deterministic and
    fragile.
 2. A separate selector-collection phase and catalog: rejected as over-engineering.
@@ -159,6 +170,7 @@ integration and no testing of deployed URLs in v1. During `init`, Refraction (wi
 affected flows before saying a feature is done. Specs are plain Playwright files in the repo.
 
 **Alternatives considered**
+
 1. A GitHub Action gate against preview deploys: deferred to after v1.
 2. Cloud browsers with tunnels to localhost: rejected; complex and a security burden.
 
@@ -182,6 +194,7 @@ Credentials and storage states never leave the machine. The documented rule is n
 CAPTCHA for test users in development.
 
 **Alternatives considered**
+
 1. Automating signup and OAuth: rejected for v1; fragile and out of scope.
 
 **Consequences**
@@ -204,6 +217,7 @@ language, stored as YAML in `.refraction/flows/`. Flows move through `draft → 
 stale`, and only user-approved flows are recorded. "Run all active flows" is the regression suite.
 
 **Alternatives considered**
+
 1. E2E vs specific test types: rejected; not how users think.
 
 **Consequences**
@@ -229,6 +243,7 @@ record and run), and limits. Every decision is logged as evidence. Only the user
 guardrails, through config.
 
 **Alternatives considered**
+
 1. Prompt-only guardrails: rejected; the agent can ignore them.
 
 **Consequences**
@@ -252,6 +267,7 @@ never synced. Pricing is Free (1 project, 7 days, metadata only) and Pro (~$15�
 projects, 90 days, evidence, share links). There are no credits in v1.
 
 **Alternatives considered**
+
 1. Credits per run or exploration: rejected for v1; confusing, and nothing costs money per run yet.
 
 **Consequences**
@@ -273,6 +289,7 @@ runner, sync, mcp) and `apps/*` (api, web). Zod schemas in `packages/core` are s
 the API. The MCP uses the official MCP TypeScript SDK.
 
 **Alternatives considered**
+
 1. Go MCP server: rejected; it would still need Node for Playwright.
 2. Go portal API: rejected; it would duplicate the flow schema in two languages.
 
@@ -290,6 +307,7 @@ The portal API has two clients (the MCP sync client and the web app). The web ap
 logged-in dashboard with no SEO needs, except for public share pages.
 
 **Decision**
+
 - API: Hono on Node, with `@hono/zod-validator` and the Hono RPC client
 - Frontend: Vite + React, TanStack Router + Query, Tailwind + shadcn/ui
 - Share pages: server-rendered HTML from the API
@@ -299,6 +317,7 @@ logged-in dashboard with no SEO needs, except for public share pages.
 - Hosting: Railway or Fly.io for the API, Cloudflare Pages for the SPA, R2 for evidence
 
 **Alternatives considered**
+
 1. Next.js: rejected; API tied to the frontend, server components add complexity, pulls toward Vercel.
 2. React Router v7 / Remix, SvelteKit: rejected; no clear benefit for this shape.
 3. NestJS: rejected; too heavy for this size.
@@ -326,6 +345,7 @@ used. The asset set lives in `docs/assets/logo/` (see its README) and is generat
 `docs/assets/logo/_build/`.
 
 **Alternatives considered**
+
 1. Deflect shield: generic security look; weak at small sizes.
 2. Refraction charges (a ring of charges): strong meaning, less distinctive than the blade.
 3. Refracted R monogram: letter marks are less ownable.
@@ -335,9 +355,169 @@ used. The asset set lives in `docs/assets/logo/` (see its README) and is generat
 Portal UI accents should use this palette. The wordmark is live text in Inter; convert it to
 outlines before external use. Recolouring or redrawing the mark needs a new ADR.
 
+### ADR-0014: Node support policy: minimum 22, develop on 24
+
+- **Date:** 2026-11-22
+- **Status:** Accepted
+- **Source:** analysis 00002
+
+**Context**
+Refraction runs on users' machines through `npx`, so it must work on the Node versions developers
+actually have. Node 20 reached end of life on 2026-04-30. Node 22 is supported until 2027-04-30,
+Node 24 until 2028-04-30, and Node 26 until 2029-04-30.
+
+**Decision**
+`engines.node` is `>=22`. Development uses Node 24 (`.nvmrc`). The minimum rises to the next LTS
+when the current minimum reaches end of life (22 → 24 in May 2027).
+
+**Alternatives considered**
+
+1. Minimum 24: simpler, but excludes beta users still on 22.
+2. Keep "Node 20+": rejected; it's end of life.
+
+**Consequences**
+Avoid APIs that exist only in Node 24 or later, or feature-detect them. Plan the minimum bump around
+launch.
+
+### ADR-0015: Toolchain: Biome, Vitest, tsc, tsdown, pnpm scripts
+
+- **Date:** 2026-11-22
+- **Status:** Accepted
+- **Source:** analysis 00002
+
+**Context**
+ADR-0011 picked TypeScript in a pnpm monorepo but left lint, format, test and build tooling open.
+
+**Decision**
+
+- **Biome v2:** lint and format, one root `biome.json`
+- **Vitest:** unit and integration tests
+- **`tsc --noEmit`:** typechecking
+- **tsdown:** bundles only the published `packages/mcp` into ESM `dist/`. Internal packages export
+  TypeScript source through workspace `exports` and have no build step.
+- **Task running:** pnpm scripts (`pnpm -r`), no Turborepo for now.
+
+**Alternatives considered**
+
+1. ESLint + Prettier: rejected; slower and more configuration, and we have no plugin dependency that
+   needs it.
+2. A build step per package (tsc project references): rejected for now; more moving parts.
+
+**Consequences**
+If tsdown causes trouble, tsup is the fallback with the same config shape. Turborepo can be added if
+build times grow.
+
+### ADR-0016: MCP TypeScript SDK v2
+
+- **Date:** 2026-11-22
+- **Status:** Accepted
+- **Source:** analysis 00002
+
+**Context**
+The MCP TypeScript SDK v2 (implementing the 2026-07-28 spec) is now the stable line. v1 still gets
+patches but points users to v2.
+
+**Decision**
+The MCP server uses `@modelcontextprotocol/server` (v2) with `serveStdio`, and registers tools with
+`registerTool` and Zod v4 object schemas. All logs go to stderr.
+
+**Alternatives considered**
+
+1. v1 (`@modelcontextprotocol/sdk`): rejected; it's the legacy line.
+
+**Consequences**
+The MCP package is ESM-only, and Zod v4 is used across `packages/core`.
+
+### ADR-0017: Locators come from Playwright AI-snapshot refs and normalize() (refines ADR-0005)
+
+- **Date:** 2026-11-22
+- **Status:** Accepted
+- **Source:** analysis 00002
+
+**Context**
+ADR-0005 requires deterministic codegen from recordings, and ARCHITECTURE §2.4 planned our own
+locator generator. Since 1.59, Playwright has a public API for this: `ariaSnapshot({ mode: 'ai' })`
+annotates elements with refs, `page.getByRef(ref)` resolves a ref, and
+`locator.normalize().toString()` produces codegen-quality locator code. The private `_snapshotForAI`
+that earlier tools used has been removed.
+
+**Decision**
+The agent picks elements by ref from Refraction's AI snapshot. Refraction acts on `getByRef(ref)` and
+records `normalize().toString()` as the step's locator. Our own priority list (test id, role, label,
+placeholder, text, CSS) becomes a **quality check** that flags fragile results (CSS or `nth`). It is
+not a generator. Only public Playwright APIs are used.
+
+**Alternatives considered**
+
+1. Our own locator generator: rejected; it would reimplement Playwright codegen.
+2. Private Playwright APIs: rejected; they've already broken other tools.
+
+**Consequences**
+Refraction depends on Playwright ≥ 1.59 (pinned to an exact version). Refs are valid only for the
+latest snapshot, so every action returns a fresh snapshot. `testIdAttribute` must be the same when
+recording and when running.
+
+### ADR-0018: Personas log in through recorded login setup flows (refines ADR-0007)
+
+- **Date:** 2026-11-22
+- **Status:** Accepted
+- **Source:** analysis 00002
+
+**Context**
+Each persona must be logged in before its flows run, and credentials must never appear in specs or
+recordings. Login forms differ widely (multi-step, custom components).
+
+**Decision**
+Each persona has a special login flow, `_login.<persona>`, recorded once with the normal recorder.
+Fill steps reference secrets as placeholders (`{{persona.username}}`, `{{persona.password}}`), which
+codegen emits as `process.env.REFRACTION_<PERSONA>_<FIELD>`. Login specs become a Playwright setup
+project that saves `.refraction/.auth/<persona>.json`, and flow specs reuse that storage state.
+
+**Alternatives considered**
+
+1. Heuristic auto-login (find the email and password fields): rejected as the main mechanism because
+   it's fragile. It may come later as a convenience that falls back to a recorded login.
+
+**Consequences**
+Setup includes one login recording per persona. The recorder must never store a resolved secret
+value.
+
+### ADR-0019: Prefer role locators over text-based normalize() results (refines ADR-0017)
+
+- **Date:** 2026-11-22
+- **Status:** Accepted
+- **Source:** plan 00001 (M0 implementation)
+
+**Context**
+In M0, `normalize()` sometimes fell back to text-based locators built from concatenated text. A
+`<select>` wrapped in its `<label>` became `getByLabel('CustomerChoose a customerAcme')`, which
+breaks when the options change. A status region became `getByText('Invoice saved')`, so its text
+assertion only restated its own locator. We also found that any aria snapshot (including
+`locator.ariaSnapshot()`) invalidates the agent's refs.
+
+**Decision**
+1. Resolve the element handle and `normalize()` from the ref **before** any other aria snapshot.
+2. Keep `normalize()`'s result if it's a test-id or role locator.
+3. If it's text-based (`getByLabel`, `getByText`, `getByPlaceholder`, `getByAltText`, `getByTitle`,
+   CSS), build `getByRole(role, { name, exact: true })` (or `getByRole(role)` when there's no name)
+   from the element's accessible role and name. Use it if it matches exactly one element **and** that
+   element is the same one.
+
+**Alternatives considered**
+1. Always use `normalize()` as is: rejected; it produced fragile and circular locators in M0.
+2. Our own full locator generator: still rejected (ADR-0017).
+
+**Consequences**
+An extra `count()` and element comparison per text-based locator. Generated specs favour
+`getByRole`. Role locators without a name (like `getByRole('status')`) are unique only while the
+page has one such element; the "exactly one" check at record time and replay catches cases where
+that stops being true.
+
 ## Revision history
 
-| Date | Change | Ref |
-|---|---|---|
-| 2026-11-22 | Initial ADR log: ADR-0001 … ADR-0012 from the idea validation and v1 decisions | analysis 00001 |
-| 2026-11-22 | Added ADR-0013 (brand identity) | changelog 00002 |
+| Date       | Change                                                                                  | Ref             |
+| ---------- | --------------------------------------------------------------------------------------- | --------------- |
+| 2026-11-22 | Initial ADR log: ADR-0001 … ADR-0012 from the idea validation and v1 decisions          | analysis 00001  |
+| 2026-11-22 | Added ADR-0013 (brand identity)                                                         | changelog 00002 |
+| 2026-11-22 | Added ADR-0014 … ADR-0018 (Node policy, toolchain, MCP SDK v2, locators, persona login) | analysis 00002  |
+| 2026-11-22 | Added ADR-0019 (role locators preferred over text-based normalize() results) | plan 00001 |

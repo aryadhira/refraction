@@ -6,13 +6,16 @@
 - **Type:** docs
 
 ## Summary
+
 Refraction now has its logo: the "blade check", two psi-blade crystals forming a ✓, in a palette
 inspired by Templar Assassin. The full SVG set, lockups with the wordmark, an app icon and the
 favicon (SVG, ICO and PNG sizes) are in `docs/assets/logo/`, with a brand guide and the scripts that
 generate them.
 
 ## Changes
+
 ### Docs / Infra
+
 1. Added the SVG set in `docs/assets/logo/`:
    - marks: `refraction-mark.svg` (dark backgrounds), `refraction-mark-on-light.svg`, and mono
      versions in plum and white
@@ -28,6 +31,7 @@ generate them.
 5. Added ADR-0013 (brand identity) to `docs/DECISIONS.md`.
 
 ## Verification
+
 1. Build: `build_svgs.py` and `export.ps1` ran without errors and produced every file listed above.
 2. Visual check: the 512 px app icon, the 512 px on-light mark, the 32 px favicon and both lockups
    were rendered and inspected. The check reads clearly at 32 px, and the mark is centred.
@@ -36,8 +40,10 @@ generate them.
    actual browser.
 
 ## Breaking changes / migration
+
 None.
 
 ## Follow-ups
+
 1. Convert the lockup wordmark to outlines (with Inter installed) before external use.
 2. Use the palette as accent tokens when the portal is built (M3).

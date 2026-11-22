@@ -25,12 +25,14 @@ If a request conflicts with the core docs, say so and ask. Do not silently diver
 ## 2. Classify the request
 
 **Trivial**: just do it, no analysis or plan files:
+
 - Typo or wording fixes, formatting, renames confined to one place
 - Answering questions about the code or docs
 - One-line or obviously-scoped fixes with no design impact
 - Running commands the user asked for
 
 **Non-trivial**: follow the full workflow in §3:
+
 - New features, packages, MCP tools, or API endpoints
 - Changes to architecture, the flow schema, the config format, guardrails, the data model or the
   sync protocol
@@ -46,6 +48,7 @@ When unsure, treat it as non-trivial and say so in one line.
 ## 3. Non-trivial workflow (with mandatory pauses)
 
 ### Phase 1: Analysis → ⏸ PAUSE
+
 - Investigate (code, docs, research) and write the result with the **`analysis`** skill
   → `docs/analysis/{NNNNN}-{YYYY-MM-DD}-{slug}.md`.
 - Present a short summary plus open questions to the user.
@@ -53,16 +56,19 @@ When unsure, treat it as non-trivial and say so in one line.
 - Fold brainstorm outcomes back into the analysis doc (section "Discussion outcomes").
 
 ### Phase 2: Plan → ⏸ PAUSE
+
 - Once the user agrees with the analysis, write the plan with the **`plan`** skill
   → `docs/plans/{NNNNN}-{YYYY-MM-DD}-{slug}.md`, status `Draft`.
 - **STOP. Do not implement.** Wait for explicit approval ("approved", "go", "lgtm", …).
 - On approval, set the plan status to `Approved`.
 
 ### Phase 3: Implementation
+
 - Execute the approved plan step by step. If reality forces a deviation, stop and tell the user,
   and record the deviation in the plan's "Deviations" section.
 
 ### Phase 4: Close-out (all required)
+
 1. **Verify:** the code builds with no errors. Run build, lint, typecheck and format checks for
    every touched package or app.
 2. **Test:** write unit tests for new or changed behavior and run the full relevant suite.
@@ -105,13 +111,13 @@ These come from accepted ADRs. Changing one needs a new ADR.
 
 ## 6. Skills index
 
-| Skill | Use it when |
-|---|---|
-| `analysis` | Phase 1 of any non-trivial request (investigation, bug, improvement, research) |
-| `plan` | Phase 2, after the analysis is reviewed |
-| `changelog` | Phase 4, after implementation is verified and tested |
-| `adr` | Any architectural, technology or process decision is made |
-| `update-core-docs` | A change affects `PROJECT_PLAN.md`, `ARCHITECTURE.md` or `DECISIONS.md` |
+| Skill              | Use it when                                                                    |
+| ------------------ | ------------------------------------------------------------------------------ |
+| `analysis`         | Phase 1 of any non-trivial request (investigation, bug, improvement, research) |
+| `plan`             | Phase 2, after the analysis is reviewed                                        |
+| `changelog`        | Phase 4, after implementation is verified and tested                           |
+| `adr`              | Any architectural, technology or process decision is made                      |
+| `update-core-docs` | A change affects `PROJECT_PLAN.md`, `ARCHITECTURE.md` or `DECISIONS.md`        |
 
 ## 7. Repository layout
 

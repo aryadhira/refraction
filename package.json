@@ -1,0 +1,24 @@
+{
+  "name": "refraction-monorepo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "pnpm -r --parallel typecheck",
+    "test": "pnpm --filter refraction-mcp build && vitest run",
+    "build": "pnpm -r build",
+    "demo": "pnpm --filter @refraction/demo-app dev",
+    "browsers": "pnpm --filter @refraction/browser exec playwright install chromium"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.8",
+    "@types/node": "22.20.5",
+    "typescript": "7.0.2",
+    "vitest": "5.1.1"
+  }
+}

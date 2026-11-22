@@ -1,0 +1,6 @@
+# Output of manual demo runs (recordings and specs are regenerated each demo)
+.refraction/.auth/
+.refraction/runs/
+.refraction/recordings/
+tests/refraction/
+.env.refraction

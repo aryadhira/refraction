@@ -33,6 +33,7 @@ Why a decision was needed; forces and constraints.
 What we decided, stated plainly.
 
 **Alternatives considered**
+
 1. {alternative} — why rejected
 2. ...
 

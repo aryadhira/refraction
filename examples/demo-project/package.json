@@ -1,0 +1,10 @@
+{
+  "name": "@refraction/demo-project",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A user project that tests the demo app with Refraction (manual demos).",
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}

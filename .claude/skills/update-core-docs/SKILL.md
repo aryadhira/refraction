@@ -10,11 +10,11 @@ and structurally stable.
 
 ## Which doc
 
-| Change | Doc |
-|---|---|
-| Goals, scope, features, roadmap/milestones, non-goals | `docs/PROJECT_PLAN.md` |
-| Components, data flow, protocols, data model, deployment, tech stack | `docs/ARCHITECTURE.md` |
-| Any decision (tech, architecture, process) | `docs/DECISIONS.md` via the **`adr`** skill |
+| Change                                                               | Doc                                         |
+| -------------------------------------------------------------------- | ------------------------------------------- |
+| Goals, scope, features, roadmap/milestones, non-goals                | `docs/PROJECT_PLAN.md`                      |
+| Components, data flow, protocols, data model, deployment, tech stack | `docs/ARCHITECTURE.md`                      |
+| Any decision (tech, architecture, process)                           | `docs/DECISIONS.md` via the **`adr`** skill |
 
 ## Steps
 
@@ -25,12 +25,14 @@ and structurally stable.
    changelogs and ADRs, not in core docs).
 4. Replace `TBD` markers when the item is decided; reference the ADR (`see ADR-NNNN`).
 5. Append a row to the doc's "Revision history" table at the bottom:
+
    ```markdown
    | YYYY-MM-DD | {what changed} | {plan/changelog/ADR ref} |
    ```
 6. Mention each updated doc in the changelog's "Docs / Infra" section.
 
 ## Rules
+
 - `PROJECT_PLAN.md` section "Original idea" is the user's vision — never rewrite it; only the
   user can change it. Refine scope in the other sections instead.
 - Prefer diagrams as Mermaid code blocks in `ARCHITECTURE.md`.

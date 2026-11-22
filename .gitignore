@@ -31,3 +31,10 @@ playwright/.cache/
 
 # Claude Code local files
 .claude/settings.local.json
+
+# Refraction generated outputs inside examples
+examples/**/.refraction/.auth/
+examples/**/.refraction/runs/
+examples/**/tests/refraction/.results/
+examples/**/.refraction-e2e/
+!.env.refraction.example

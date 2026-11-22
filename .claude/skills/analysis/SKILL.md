@@ -13,6 +13,7 @@ Produces `docs/analysis/{NNNNN}-{YYYY-MM-DD}-{slug}.md` and then **stops for use
    have been read this session.
 2. Investigate: relevant code, existing analyses/plans/ADRs, external research if needed.
 3. Get the path:
+
    ```bash
    .claude/scripts/new-doc-path.sh analysis "<short summary>"
    ```
@@ -33,38 +34,49 @@ Produces `docs/analysis/{NNNNN}-{YYYY-MM-DD}-{slug}.md` and then **stops for use
 - **Related:** ADR-XXXX, plan {NNNNN}, analysis {NNNNN} (or "none")
 
 ## 1. Context
+
 What prompted this, and the problem in 2–5 sentences.
 
 ## 2. Current state
+
 What exists today (code, docs, behavior). For bugs: reproduction steps, observed vs expected.
 
 ## 3. Findings
+
 Facts discovered, with file references (`path:line`) or sources (links).
 
 ## 4. Options
+
 ### Option A — {name}
+
 - Description
 - Pros
 - Cons
 - Effort / risk: S | M | L
 
 ### Option B — {name}
+
 ...
 
 ## 5. Recommendation
+
 The chosen option and why. Note any decision that should become an ADR.
 
 ## 6. Impact
+
 Components affected (mcp + packages / api / web / infra / docs), migrations, security, performance.
 
 ## 7. Open questions
+
 Numbered list of things the user must decide or clarify.
 
 ## 8. Discussion outcomes
+
 _Filled after review with the user._ Decisions made, changes to the recommendation.
 ```
 
 ## Rules
+
 - Facts and opinions are separated: findings are verifiable, recommendation is opinion.
 - Keep it decision-oriented; no implementation steps here (that is the plan's job).
 - One analysis per topic. If a topic is revisited, write a new one and mark the old as

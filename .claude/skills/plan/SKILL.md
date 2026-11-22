@@ -8,11 +8,13 @@ description: Write an Refraction execution plan in docs/plans/ (Phase 2 of the n
 Produces `docs/plans/{NNNNN}-{YYYY-MM-DD}-{slug}.md` and then **stops for user approval**.
 
 ## Preconditions
+
 - A related analysis exists with status `Reviewed` (or the user explicitly waived analysis).
 
 ## Steps
 
 1. Get the path:
+
    ```bash
    .claude/scripts/new-doc-path.sh plans "<short summary>"
    ```
@@ -37,32 +39,40 @@ Produces `docs/plans/{NNNNN}-{YYYY-MM-DD}-{slug}.md` and then **stops for user a
 - **Changelog:** {NNNNN} (filled when done)
 
 ## 1. Goal
+
 What "done" means, in 1–3 sentences.
 
 ## 2. Scope
+
 - **In:** ...
 - **Out:** ...
 
 ## 3. Steps
+
 - [ ] 1. {step} — files/components: ...
 - [ ] 2. ...
 
 ## 4. Verification
+
 - Build / lint / typecheck commands to run per component.
 - Unit tests to add (what behavior each covers).
 - Manual checks, if any.
 
 ## 5. Docs impact
+
 - Core docs to update: PROJECT_PLAN / ARCHITECTURE / DECISIONS (or "none")
 - New ADRs expected: ...
 
 ## 6. Risks & rollback
+
 Known risks and how to undo the change.
 
 ## 7. Deviations
+
 _Filled during implementation._ What changed vs this plan and why.
 ```
 
 ## Rules
+
 - No code is written while status is `Draft`.
 - Keep steps small and ordered; each should end in a buildable state where possible.

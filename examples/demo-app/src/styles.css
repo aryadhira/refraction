@@ -1,0 +1,95 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #1e1024;
+  background: #fbf7fd;
+}
+body {
+  margin: 0;
+}
+main,
+section {
+  padding: 24px;
+}
+.narrow {
+  max-width: 420px;
+}
+.topbar {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 12px 24px;
+  background: #1e1024;
+  color: #f7eefa;
+}
+.topbar a {
+  color: #f7eefa;
+}
+.brand {
+  font-weight: 600;
+  text-decoration: none;
+}
+.who {
+  margin-left: auto;
+}
+.badge {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: #8b3fc4;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.stack {
+  display: grid;
+  gap: 12px;
+}
+label {
+  display: grid;
+  gap: 4px;
+}
+input,
+select,
+button,
+.button {
+  font: inherit;
+  padding: 8px 12px;
+}
+button,
+.button {
+  border: 0;
+  border-radius: 6px;
+  background: #e046c8;
+  color: white;
+  cursor: pointer;
+  text-decoration: none;
+}
+button.danger {
+  background: #a32d2d;
+}
+.actions {
+  display: flex;
+  gap: 8px;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+th,
+td {
+  text-align: left;
+  padding: 8px;
+  border-bottom: 1px solid #ebd3f5;
+}
+.notice {
+  min-height: 24px;
+  color: #0f6e56;
+}
+.error {
+  color: #a32d2d;
+}
+.muted {
+  color: #6b5b73;
+}

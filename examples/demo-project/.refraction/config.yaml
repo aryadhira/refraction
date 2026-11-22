@@ -1,0 +1,11 @@
+version: 1
+project: demo-invoices
+base_url: http://localhost:5173
+personas:
+  admin:
+    description: Workspace owner; can create, send and delete invoices
+  member:
+    description: Team member; cannot delete invoices
+browser:
+  headed_record: true
+  test_id_attribute: data-testid
