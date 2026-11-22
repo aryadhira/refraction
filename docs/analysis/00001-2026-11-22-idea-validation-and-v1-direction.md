@@ -1,6 +1,13 @@
-# Refraction: Idea Validation
+# Analysis 00001: Idea validation and v1 direction
 
-> Date: 2026-11-22 · Status: pre-build validation · Tone: deliberately critical
+- **Date:** 2026-11-22
+- **Status:** Reviewed
+- **Type:** research
+- **Related:** ADR-0002 … ADR-0012
+
+> This analysis predates the analysis template, so its sections follow the original validation
+> write-up. The outcomes of the review with the user are in "Discussion outcomes" at the end.
+> Tone: deliberately critical.
 
 ---
 
@@ -223,3 +230,32 @@ Other wedges to consider: agencies (many client apps, need proof of QA for clien
 - (Name research) [Recorded Future: Profiling the Linken Sphere anti-detection browser](https://www.recordedfuture.com/research/linken-sphere-profile) · [AlternativeTo: Linken Sphere](https://alternativeto.net/software/linken-sphere/about)
 
 *Note: competitor prices and funding come partly from third-party or vendor-authored pages and some conflict with each other. Check them on the primary sites before you use them in a pitch deck.*
+
+---
+
+## Discussion outcomes
+
+_Agreed with the user on 2026-11-22. Each decision is recorded as an ADR in `docs/DECISIONS.md`._
+
+1. **Name:** the project is called **Refraction** (Templar Assassin's ability that blocks incoming
+   hits). "Linken Sphere" was dropped because of the anti-detect browser conflict. → ADR-0002
+2. **MCP first:** the main entry point is an MCP server for people who build apps with coding
+   agents and have no QA. → ADR-0003
+3. **The AI runs in the user's coding agent (option A):** Refraction makes no LLM calls in v1. → ADR-0004
+4. **AI never writes test code:** the agent decides what to do while recording, and Refraction
+   generates the Playwright spec deterministically from the recorded actions. → ADR-0005
+5. **Local execution only:** tests run against the dev server before any deploy. No CI and no
+   deployed URLs in v1. The automatic trigger is an agent rule that makes the coding agent re-run
+   flows before it says "done". → ADR-0006
+6. **The user provides ready test users (personas).** No signup, OAuth or 2FA automation. → ADR-0007
+7. **Flow-based testing:** no "E2E vs specific" choice. The unit is a user flow. → ADR-0008
+8. **Guardrails enforced in code**, in layers (host allowlist, network block, action filter,
+   limits). → ADR-0009
+9. **Portal:** history, evidence and sharing. Sync is opt-in, and evidence upload is a separate
+   opt-in. Monetize retention, projects and sharing; no credits in v1. → ADR-0010
+10. **Tech stack:** all TypeScript in a pnpm monorepo. → ADR-0011. The portal is a Hono API
+    plus a Vite + React SPA (Next.js rejected). → ADR-0012
+11. **Workflow:** the document-driven workflow is adopted from the odysseus project. → ADR-0001
+
+The full v1 specification is now split across `docs/PROJECT_PLAN.md` (scope) and
+`docs/ARCHITECTURE.md` (design).

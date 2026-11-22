@@ -1,0 +1,442 @@
+# Refraction — Architecture
+
+> Source of truth for components, data flow, formats, data model and tech stack. Read at the start
+> of every session. Status: **designed, not yet implemented** (M0 not started).
+
+## 1. Overview
+
+```mermaid
+flowchart TB
+  subgraph local["User's machine"]
+    agent["Coding agent<br/>(Claude Code / Cursor / Codex)<br/>LLM reasoning happens here"]
+    subgraph mcp["Refraction MCP server (packages/mcp)"]
+      tools["Tools layer"]
+      guard["Guardrail engine"]
+      browser["Guarded browser (Playwright)"]
+      rec["Recorder + codegen"]
+      run["Runner + classifier"]
+      report["Local HTML report + sync client"]
+    end
+    repo[("repo/.refraction/<br/>repo/tests/refraction/")]
+    app["App dev server<br/>localhost:3000"]
+  end
+  subgraph cloud["Refraction cloud"]
+    api["API (apps/api, Hono)"]
+    web["Portal SPA (apps/web)"]
+    db[("Postgres")]
+    store[("Object storage (R2)")]
+  end
+  agent <-- "MCP (stdio)" --> tools
+  tools --> guard --> browser --> app
+  browser --> rec --> repo
+  run --> repo
+  run --> app
+  report -- "HTTPS, opt-in, API key" --> api
+  web --> api
+  api --> db
+  api --> store
+```
+
+**Key principles**
+- **Two kinds of work, kept apart.** The AI part (exploring, proposing flows, choosing actions while
+  recording) happens in the host coding agent (ADR-0004). The deterministic part (codegen, running,
+  classifying, reporting) happens in Refraction's code (ADR-0005).
+- **No LLM on the run path.** A run is `playwright test` plus Refraction's classifier. Same input,
+  same result.
+- **The repo is the source of truth.** Flows (YAML) and specs (TS) are committed to the user's repo.
+  The portal is a mirror plus history, never the only copy.
+- **Credentials and evidence are local by default** (ADR-0007, ADR-0010).
+- **Local only:** the browser runs on the user's machine against the dev server. The cloud never
+  reaches the user's app (ADR-0006).
+
+## 2. Components
+
+### 2.1 Domain concepts
+
+| Concept | Definition |
+|---|---|
+| **Project** | One app (one repo) set up with Refraction. |
+| **Persona** | A named test user with a role (e.g. `admin`, `member`, `new_user`). Credentials live locally only (ADR-0007). |
+| **Flow** | A user journey: persona + ordered steps + expected outcomes, in plain language. The source of truth, reviewed by the user (ADR-0008). |
+| **Step** | One user action (navigate, click, fill, select, upload, wait) with optional **expectations**. |
+| **Recording** | The agent performs a flow in Refraction's guarded browser; Refraction captures each action with a robust locator. |
+| **Spec** | The Playwright test file **generated deterministically** from a recording (ADR-0005). |
+| **Run** | Executing one or more specs. Produces results, evidence and a report. |
+| **Evidence** | A screenshot for each step, plus a trace and video for failures, console errors, failed or blocked requests. |
+| **Guardrail** | A rule enforced by Refraction's browser and network layer that blocks unsafe actions (ADR-0009). |
+
+**Flow lifecycle**
+
+```mermaid
+stateDiagram-v2
+  [*] --> draft
+  draft --> approved: user confirms in plain language
+  approved --> active: agent records it, spec replays green
+  active --> stale: locator fails or user edits the flow
+  stale --> draft
+  active --> draft: steps or expectations edited
+```
+- Only `approved` flows can be recorded; only `active` flows run in the regression suite.
+- Editing steps or expectations sends a flow back to `draft` for re-approval.
+- Steps flagged as risky by the guardrails need explicit per-step approval (§2.3).
+
+### 2.2 MCP server (`packages/mcp`)
+
+**Distribution:** npm package (name TBD, see PROJECT_PLAN §7), started with `npx -y <package>`;
+stdio transport; installs Playwright Chromium on first run. Launch hosts: Claude Code, Cursor,
+Codex (Windsurf and VS Code best-effort).
+
+Each tool returns structured JSON plus a short `next_step` hint. Each description says when to use it.
+
+**Setup**
+
+| Tool | Purpose | Key inputs | Output |
+|---|---|---|---|
+| `refraction_init` | Set up the project | `base_url?`, `add_agent_rule: bool` | Detected framework, files created, next steps |
+| `refraction_check_env` | Check the dev server and personas | `persona?` | Reachable yes/no, login result per persona, guardrail config summary |
+| `refraction_reset` | Run the user-defined reset or seed command | `persona?` | Exit status and output |
+
+**Exploration**
+
+| Tool | Purpose | Key inputs | Output |
+|---|---|---|---|
+| `refraction_explore` | Crawl the app as a persona (bounded) | `persona`, `start_path?`, `max_pages` (default 30) | Page map: routes, titles, forms, interactive elements (roles and names), links, risky elements flagged |
+| `refraction_snapshot` | Accessibility snapshot of the current page | none | Element tree with stable `ref`s for actions |
+
+**Flows**
+
+| Tool | Purpose | Key inputs | Output |
+|---|---|---|---|
+| `refraction_flow_save` | Create or update a flow (schema-checked) | flow object | Flow id, status `draft`, validation errors |
+| `refraction_flow_list` | List flows | `status?`, `persona?` | Flows with status |
+| `refraction_flow_get` | Get one flow | `flow_id` | Full flow |
+| `refraction_flow_approve` | Mark approved **after the user confirms** | `flow_id`, `approved_risky_steps?` | New status |
+| `refraction_flow_delete` | Delete a flow and its spec | `flow_id` | ok |
+
+**Recording**
+
+| Tool | Purpose | Key inputs | Output |
+|---|---|---|---|
+| `refraction_record_start` | Start recording an approved flow; log in as its persona | `flow_id` | Session id, first snapshot |
+| `refraction_act` | Perform one action in the guarded browser | `action` (navigate, click, fill, select, check, upload, press, wait_for), `ref` or `url`, `value?`, `step_id` | Result, new snapshot, guardrail decision |
+| `refraction_expect` | Record an expectation | `kind` (visible, text, url, count, value, toast/alert), `ref?`, `expected`, `step_id` | Pass/fail now, recorded |
+| `refraction_record_finish` | End recording, generate the spec, replay it once | `session_id` | Spec path, verification result, flow → `active` |
+| `refraction_record_abort` | Abort recording | `session_id` | ok |
+
+**Running and maintenance**
+
+| Tool | Purpose | Key inputs | Output |
+|---|---|---|---|
+| `refraction_run` | Run active flows | `flow_ids?` (default all active), `persona?`, `retries` (default 1) | Run id, per-flow result with classification, failure details, report path |
+| `refraction_run_get` | Details of a past local run | `run_id` | Full result plus evidence paths |
+| `refraction_heal` | Propose a locator fix for `outdated` flows | `run_id`, `flow_id` | Proposed diff; applied only after confirmation |
+| `refraction_report` | Open or return the local HTML report | `run_id?` | File path |
+| `refraction_sync` | Upload a run to the portal (opt-in) | `run_id`, `include_evidence: bool` | Portal URL |
+
+**MCP prompts:** `refraction/setup` (guided setup), `refraction/propose-flows` (turn explore output
+plus code into good flows: critical paths first, expected outcomes from code, plain language),
+`refraction/verify-feature` (after finishing a feature: choose affected flows, run, fix or report).
+
+**Agent rule** (written by `init` with consent into `CLAUDE.md`, `AGENTS.md` or
+`.cursor/rules/refraction.md`; ADR-0006):
+```md
+## Refraction
+- After you finish implementing or changing a feature, call `refraction_run` for the
+  affected flows (or all active flows if unsure) BEFORE telling the user you are done.
+- If a flow fails with `bug`, fix the app and re-run. If it fails with `outdated`,
+  propose `refraction_heal` and ask the user. Never edit expectations without asking.
+- Never call `refraction_flow_approve` without the user's explicit confirmation.
+- When you add a new user-facing feature, propose a new flow for it.
+```
+
+### 2.3 Guardrail engine (`packages/core`, enforced in `packages/browser`)
+
+Applies to everything in Refraction's own browser (explore, record, run). Enforced in code; the
+agent cannot override it, only the user via config (ADR-0009).
+
+**Layer 1: host allowlist.** Allowed by default: `localhost`, `127.0.0.1`, `[::1]`, `*.localhost`,
+`*.local`, `*.test`. Any other `base_url` is refused unless added to `guardrails.allowed_hosts`
+(warning if it looks like production). Navigation away from allowed hosts is blocked.
+
+**Layer 2: network.** Requests from the page to known payment, email, SMS and push APIs are blocked
+by default. Seed blocklist: Stripe, PayPal, Midtrans, Xendit, SendGrid, Mailgun, Postmark, Resend,
+AWS SES, Twilio, Vonage, Firebase Cloud Messaging, OneSignal (extensible). The app's own backend on
+allowed hosts passes. Blocked requests are logged as evidence and noted in the run. Explicit
+exceptions go in `guardrails.network_allow`.
+
+**Layer 3: action filter.** Before any click or submit, the element's accessible name, text,
+`aria-label`, `name`, `id`, nearby form action and URL path are checked against:
+- risky keywords (configurable; English and Indonesian in v1): delete, remove, destroy, drop,
+  purge, deactivate, close account, cancel subscription, unsubscribe, pay, checkout, purchase, buy,
+  transfer, withdraw, send, invite, publish, reset all, hapus, bayar, kirim, nonaktifkan, …
+- risky HTTP: `DELETE` requests, or paths matching `/delete|/destroy|/remove|/pay|/checkout|/transfer`
+
+| Mode | Risky action |
+|---|---|
+| Explore | Never performed; recorded as "risky element found, skipped" |
+| Record | Blocked unless the step id is in the flow's `approved_risky_steps` |
+| Run | Allowed only for steps approved during recording; anything else is blocked and the run is marked `guardrail_blocked` |
+
+**Layer 4: limits.** Explore: max pages 30, max depth 4, max session 5 min (defaults). No file
+downloads executed; uploads only from `.refraction/fixtures/`. `confirm()` dialogs are dismissed
+while exploring.
+
+**Audit:** every session logs guardrail decisions (allowed, blocked, needs approval) to the run evidence.
+
+### 2.4 Recorder and codegen (`packages/browser`, `packages/codegen`)
+
+- The recorder captures each `refraction_act` and `refraction_expect` call with the chosen locator
+  and the flow step id.
+- Codegen turns a recording into a Playwright spec deterministically. No LLM writes test code (ADR-0005).
+- Each spec step carries a `// step:<id>` marker that maps back to the flow.
+- `refraction_record_finish` replays the generated spec once; the flow becomes `active` only if it passes.
+
+**Locator strategy (priority):** `getByTestId` (if present) → `getByRole(role, { name })` →
+`getByLabel` → `getByPlaceholder` → `getByText` (exact) → scoped CSS as a last resort, flagged as
+fragile. When only fragile locators exist, Refraction suggests adding `data-testid` to the app.
+
+### 2.5 Runner, classifier and healing (`packages/runner`)
+
+**Execution**
+- Runs `npx playwright test tests/refraction/...` with Refraction's own generated `playwright.config`
+  (separate from any existing Playwright setup the user has).
+- Per persona: log in once, save storage state to `.refraction/.auth/<persona>.json` (gitignored), reuse it.
+- Optional `reset_command` before the run.
+- Workers: 1 by default (shared test user state). Retries: 1 by default (flaky detection).
+- Evidence: a screenshot per step, plus a trace and video for failures, console errors, failed or
+  blocked requests. Stored under `.refraction/runs/<run_id>/`.
+
+**Classification (deterministic rules)**
+
+| Class | Rule | Meaning | Agent action |
+|---|---|---|---|
+| `passed` | All steps passed | ✅ | None |
+| `bug` | Element found and action succeeded, but an expectation failed | App no longer behaves as agreed | Fix the app, re-run |
+| `outdated` | Locator not found or ambiguous, and the page loaded fine | UI changed; test needs updating | Propose a heal |
+| `env` | Dev server unreachable, persona login failed, 5xx on navigation, reset command failed | Not a test result | Report to the user |
+| `flaky` | Failed, then passed on retry | Unstable; won't block | Flag; track flake rate |
+| `guardrail_blocked` | A guardrail blocked a step | A safety rule stopped it | Ask the user to approve it or change the flow |
+
+**Healing:** only for `outdated`. Re-snapshot, propose a new locator by matching role, name and
+context, and show it as a diff that is applied only after user confirmation. **Expectations are never
+changed by healing**; changing one means editing the flow, which sends it back to `draft`.
+
+### 2.6 API (`apps/api`)
+
+A Hono API on Node with two clients: the MCP sync client and the portal SPA (ADR-0012). It shares
+Zod schemas with `packages/core` and exposes a typed Hono RPC client.
+
+Responsibilities:
+- Auth (Better Auth: GitHub, Google, email magic link) and sessions for the SPA
+- API keys for the sync client (scoped per project; stored hashed)
+- Sync endpoints: runs, flow and step results, flow definitions; signed upload URLs for evidence
+- Portal data endpoints: projects, flows, runs, trends
+- Share pages: server-rendered HTML for public run reports (OG tags, expiring tokens)
+- Stripe webhooks and plan limits
+- Retention job: deletes runs and artifacts past the plan's window
+
+**Sync model**
+- Default (when the portal is enabled): run metadata, per-flow and per-step results, flow
+  definitions, failure messages. No screenshots, no credentials.
+- Evidence (separate opt-in): screenshots, traces, videos, uploaded compressed.
+- Never synced: `.env.refraction`, storage states, persona credentials, source code.
+- Client-driven and retried on failure; local runs keep working offline.
+
+### 2.7 Portal web app (`apps/web`)
+
+A Vite + React SPA (ADR-0012). It never runs tests and never reaches the user's app.
+
+| Area | Features |
+|---|---|
+| Auth | Sign in with GitHub or Google; email magic link fallback |
+| API keys | Create and revoke keys for the sync client |
+| Projects | Created on first sync; name, framework, last run, pass rate |
+| Flows | Read-only mirror: plain-language steps, status, version history, last result |
+| Runs | List: date, trigger (manual or agent), counts by class, duration |
+| Run detail | Per flow: class. Per step: screenshot, action, expectation result. Trace viewer, video, console and network errors, guardrail log |
+| Trends | Pass rate over time, flaky flows, most-failing flows |
+| Sharing | Public read-only share link per run report (expiring) |
+| Billing | Plan, usage, upgrade via Stripe Checkout |
+
+## 3. Data model
+
+### 3.1 Files in the user's repo
+
+```
+repo/
+├── .refraction/
+│   ├── config.yaml            # committed
+│   ├── flows/*.yaml           # committed: source of truth
+│   ├── fixtures/              # committed: upload files, test data
+│   ├── .auth/                 # gitignored: storage states
+│   └── runs/                  # gitignored: local results, evidence, reports
+├── tests/refraction/
+│   ├── playwright.config.ts   # generated, committed
+│   └── *.spec.ts              # generated, committed
+└── .env.refraction            # gitignored: persona credentials
+```
+
+**`config.yaml`**
+```yaml
+version: 1
+project: my-saas
+base_url: http://localhost:3000
+dev_server:
+  command: npm run dev          # optional
+  ready_path: /
+reset_command: npm run db:seed:test   # optional
+personas:
+  admin:
+    login_path: /login
+    username_env: REFRACTION_ADMIN_EMAIL
+    password_env: REFRACTION_ADMIN_PASSWORD
+    description: Workspace owner with billing access
+guardrails:
+  allowed_hosts: []
+  extra_risky_keywords: []
+  network_allow: []
+explore:
+  max_pages: 30
+  max_depth: 4
+portal:
+  enabled: false
+  upload_evidence: false
+```
+
+**Flow (`flows/*.yaml`)**
+```yaml
+id: create-invoice
+name: Create an invoice
+persona: admin
+status: active            # draft | approved | active | stale
+priority: critical        # critical | high | normal
+description: >
+  An admin creates a new invoice for an existing customer and sees it in the list.
+preconditions:
+  - Customer "Acme Corp" exists (seeded)
+steps:
+  - id: s1
+    do: Open the Invoices page
+    expect:
+      - The page title "Invoices" is visible
+  - id: s2
+    do: Click "New invoice"
+  - id: s3
+    do: Choose customer "Acme Corp", add item "Consulting" with amount 1,000,000
+    expect:
+      - The total shows "Rp 1.000.000"
+  - id: s4
+    do: Click "Save as draft"
+    expect:
+      - A success message "Invoice saved" appears
+      - The new invoice appears in the list with status "Draft"
+approved_risky_steps: []
+source:
+  generated_by: agent
+  derived_from: [code:app/invoices/new/page.tsx, explore:/invoices]
+approved_by_user_at: 2026-11-22T10:00:00Z
+spec: tests/refraction/create-invoice.spec.ts
+```
+
+**Generated spec (shape)**
+```ts
+// Generated by Refraction from .refraction/flows/create-invoice.yaml. Do not edit by hand.
+import { test, expect } from '@playwright/test';
+test.use({ storageState: '.refraction/.auth/admin.json' });
+
+test('Create an invoice', async ({ page }) => {
+  // step:s1 Open the Invoices page
+  await page.goto('/invoices');
+  await expect(page.getByRole('heading', { name: 'Invoices' })).toBeVisible();
+  // step:s2 Click "New invoice"
+  await page.getByRole('button', { name: 'New invoice' }).click();
+  // ...
+});
+```
+
+### 3.2 Portal database (Postgres, Drizzle)
+
+```
+User(id, email, name, auth_provider, created_at)
+Plan(user_id, tier, stripe_customer_id, status, renews_at)
+Project(id, owner_id, name, slug, framework, created_at)
+ApiKey(id, project_id, hash, label, last_used_at, revoked_at)
+Flow(id, project_id, flow_key, version, name, persona, status, definition_json, updated_at)
+Run(id, project_id, trigger, started_at, duration_ms, counts_json, client_version)
+FlowResult(id, run_id, flow_id, flow_version, class, duration_ms, error_message)
+StepResult(id, flow_result_id, step_id, status, action_desc, expectation_desc, artifact_id?)
+Artifact(id, run_id, kind[screenshot|trace|video|log], storage_key, size_bytes, expires_at)
+ShareLink(id, run_id, token_hash, expires_at, created_by)
+```
+
+## 4. MCP ↔ API protocol
+
+- HTTPS JSON, authenticated with a project API key (`Authorization: Bearer`).
+- Contract: Hono routes validated with Zod schemas from `packages/core`; the MCP sync client uses
+  the typed Hono RPC client.
+- Evidence uploads go straight to object storage with signed URLs issued by the API.
+- Endpoint list: TBD in the M3 analysis.
+
+## 5. Security & privacy
+
+- Guardrails are enforced in code (§2.3, ADR-0009).
+- Persona credentials live in `.env.refraction` (gitignored) and never leave the machine.
+- Storage states (`.refraction/.auth/`) are gitignored and never synced.
+- Evidence stays local unless the user opts in; uploaded artifacts expire with the plan's retention
+  and are served with signed URLs.
+- API keys are stored hashed; share links use hashed, expiring tokens.
+- The cloud never connects to the user's app (ADR-0006).
+
+## 6. Deployment
+
+| Part | Where |
+|---|---|
+| MCP server | npm package, runs locally via `npx` |
+| API (`apps/api`) | Railway or Fly.io (Cloudflare Workers is an option later) |
+| Portal SPA (`apps/web`) | Cloudflare Pages |
+| Database | Neon (Postgres) |
+| Evidence storage | Cloudflare R2 |
+| Landing page | Static page in v1; Astro later |
+
+## 7. Tech stack
+
+| Part | Choice | ADR |
+|---|---|---|
+| Language | TypeScript everywhere (Node 20+) | ADR-0011 |
+| Monorepo | pnpm workspaces | ADR-0011 |
+| MCP | Official MCP TypeScript SDK, stdio | ADR-0011 |
+| Browser automation and test runner | `playwright`, `@playwright/test` | ADR-0011 |
+| Schemas | Zod → JSON Schema (shared by MCP and API) | ADR-0011 |
+| API | Hono on Node, `@hono/zod-validator`, Hono RPC client | ADR-0012 |
+| Frontend | Vite + React, TanStack Router + Query, Tailwind + shadcn/ui | ADR-0012 |
+| ORM / migrations | Drizzle | ADR-0012 |
+| Auth | Better Auth (GitHub, Google, email magic link) | ADR-0012 |
+| Billing | Stripe Billing + Checkout | ADR-0012 |
+| Unit tests, lint, format | TBD in the M0 analysis | — |
+
+### 7.1 Repository layout
+
+```
+refraction/
+├── packages/
+│   ├── core/          # flow schema, config, guardrail engine, locator strategy, classifier
+│   ├── browser/       # guarded browser session, snapshot, recorder
+│   ├── codegen/       # recording → Playwright spec
+│   ├── runner/        # executes specs, collects evidence, classifies, local HTML report
+│   ├── sync/          # portal client
+│   └── mcp/           # MCP server: tools, prompts, init/agent-rule writer (published package)
+├── apps/
+│   ├── api/           # Hono API: sync, portal data, auth, billing webhooks, share pages
+│   └── web/           # Vite + React portal (dashboard SPA)
+├── examples/
+│   └── demo-app/      # sample app with seeded personas, used to test Refraction itself
+├── docs/              # core docs, analysis, plans, changelogs, assets
+├── .claude/           # workflow skills and scripts
+└── CLAUDE.md          # agent workflow
+```
+
+## Revision history
+
+| Date | Change | Ref |
+|---|---|---|
+| 2026-11-22 | Initial architecture from the v1 specification (split from the root `PROJECT_PLAN.md`) | analysis 00001, ADR-0004 … ADR-0012 |
