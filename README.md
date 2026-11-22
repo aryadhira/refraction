@@ -1,0 +1,234 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo/refraction-lockup-on-dark-transparent.svg">
+    <img alt="Refraction" src="docs/assets/logo/refraction-lockup-on-light.svg" width="360">
+  </picture>
+</p>
+
+<p align="center">
+  <b>QA for apps built with coding agents.</b><br>
+  Refraction records your app's user flows in a real browser and turns them into Playwright tests
+  you can read, without an LLM ever writing test code.
+</p>
+
+---
+
+> **Status: M0 (early spike).** The record → generate → replay loop works and is tested end to end.
+> Guardrails, app exploration, flow files, `init`, failure classification and the web portal are
+> **not built yet** (see the [roadmap](docs/PROJECT_PLAN.md#6-milestones)). Don't point Refraction
+> at a production app.
+
+## What it does
+
+You ask your coding agent (Claude Code, Cursor, Codex, …) to test a user flow, such as *"an admin
+logs in and creates a draft invoice"*. The agent drives a real browser through Refraction's MCP
+tools, step by step. Refraction records every action and generates a deterministic Playwright spec
+from it:
+
+```ts
+// step:s3 Choose customer "Acme Corp", item "Consulting", amount 1,000,000
+await page.getByRole('combobox', { name: 'Customer', exact: true }).selectOption('Acme Corp');
+await page.getByRole('textbox', { name: 'Item' }).fill('Consulting');
+await page.getByRole('spinbutton', { name: 'Amount' }).fill('1000000');
+await expect(page.getByTestId('invoice-total')).toContainText('Rp 1.000.000');
+```
+
+- **The AI decides what to do; Refraction writes the code.** Locators come from Playwright's own
+  `normalize()`, so the tests are stable and readable.
+- **No LLM at run time.** A run is plain `playwright test`: same input, same result.
+- **Secrets stay out of tests.** Logins use `{{persona.password}}` placeholders, and specs read
+  passwords from a gitignored `.env.refraction`.
+- **Tests live in your repo** as normal Playwright files under `tests/refraction/`.
+
+The name comes from Templar Assassin's *Refraction* in Dota 2, which blocks incoming hits
+automatically. Refraction blocks regressions before they ship.
+
+## Requirements
+
+| Tool | Version | Notes |
+|---|---|---|
+| Node.js | **22 or newer** (we develop on 24) | Windows: install through [nvm-windows](https://github.com/coreybutler/nvm-windows). macOS/Linux: [nvm](https://github.com/nvm-sh/nvm). |
+| pnpm | 12 | Comes from `corepack`; no separate install needed. |
+| Git | any recent | |
+| A coding agent with MCP | | Tested with **Claude Code**. |
+
+About 400 MB of disk space is needed for dependencies plus Playwright's Chromium.
+
+## Setup
+
+### 1. Install Node.js and pnpm
+
+**Windows (PowerShell):**
+```powershell
+winget install CoreyButler.NVMforWindows
+```
+Open a **new** terminal, then:
+```powershell
+nvm install 24
+nvm use 24
+corepack enable
+```
+
+**macOS / Linux:**
+```bash
+nvm install 24 && nvm use 24 && corepack enable
+```
+
+Check: `node -v` should show `v24.x` (or ≥ 22), and `pnpm -v` should print a version. The first
+time, corepack may ask to download pnpm; answer yes.
+
+### 2. Clone and install
+```bash
+git clone https://github.com/aryadhira/refraction.git
+cd refraction
+pnpm install
+pnpm browsers   # downloads Playwright's Chromium
+```
+
+### 3. Build and test
+```bash
+pnpm test
+```
+This builds the MCP server (`packages/mcp/dist/index.mjs`) and runs all tests. The tests include an
+end-to-end check that records two flows on the demo app through the MCP server and replays them
+**10 times**. Expect `27 passed`.
+
+## Try it with Claude Code
+
+The repo includes a small invoices app (`examples/demo-app`) and a ready-made project that tests it
+(`examples/demo-project`).
+
+**1. Create the secrets file.** It's gitignored and holds the demo users' logins:
+
+```powershell
+# Windows
+Copy-Item examples\demo-project\.env.refraction.example examples\demo-project\.env.refraction
+```
+```bash
+# macOS / Linux
+cp examples/demo-project/.env.refraction.example examples/demo-project/.env.refraction
+```
+
+**2. Start the demo app** and keep this terminal open:
+```bash
+pnpm demo
+```
+Open http://localhost:5173. You should see "Sign in to Demo Invoices". The demo users are
+`admin@demo.test` / `admin-pass-123` and `member@demo.test` / `member-pass-123`.
+
+**3. Register Refraction with Claude Code.** In a **second** terminal, from the demo project folder,
+use the full path to your clone:
+```powershell
+cd examples\demo-project
+claude mcp add refraction -- node D:\path\to\refraction\packages\mcp\dist\index.js
+```
+```bash
+cd examples/demo-project
+claude mcp add refraction -- node /path/to/refraction/packages/mcp/dist/index.js
+```
+
+**4. Ask Claude.** Run `claude` in that folder and try:
+
+> Use Refraction to record the admin login, then record admin creating a draft invoice for Acme
+> Corp (item Consulting, amount 1,000,000), then run it 10 times.
+
+A Chromium window opens while Claude records. It starts blank and loads the login page once Claude
+navigates. When it's done, look in `examples/demo-project/`:
+
+- `.refraction/recordings/*.json`: what was recorded
+- `tests/refraction/_login.admin.setup.ts`: the generated login setup
+- `tests/refraction/create-invoice.spec.ts`: the generated test
+
+You can also run the generated tests directly:
+```bash
+npx playwright test --config tests/refraction/playwright.config.ts
+```
+
+## Using Refraction in your own app (early)
+
+M0 has no `init` command yet, so set it up by hand:
+
+1. Install Playwright's test runner in your app: `npm i -D @playwright/test`.
+2. Create `.refraction/config.yaml`:
+   ```yaml
+   version: 1
+   project: my-app
+   base_url: http://localhost:3000   # your dev server
+   personas:
+     admin:
+       description: A ready test user with admin rights
+   browser:
+     headed_record: true
+     test_id_attribute: data-testid
+   ```
+3. Create `.env.refraction` (and add it to `.gitignore`) with your **test** users:
+   ```
+   REFRACTION_ADMIN_USERNAME=test-admin@example.com
+   REFRACTION_ADMIN_PASSWORD=...
+   ```
+   Use dedicated test accounts with no 2FA or CAPTCHA, never your own login.
+4. Register the MCP server from your app's folder (step 3 above), start your dev server, and ask
+   your agent to record the persona's login first, then your flows.
+
+Other MCP hosts (Cursor, Codex, …) should work with the same command (`node <repo>/packages/mcp/dist/index.js`,
+stdio). Only Claude Code has been tested so far.
+
+## MCP tools (M0)
+
+| Tool | What it does |
+|---|---|
+| `refraction_record_start` | Starts recording a flow (the login flow `_login.<persona>` first). Opens the browser and returns a snapshot. |
+| `refraction_snapshot` | Accessibility snapshot of the current page, with element refs (`[ref=e7]`). |
+| `refraction_act` | One action on a ref: `navigate`, `click`, `fill`, `select`, `check`, `uncheck`, `press`. |
+| `refraction_expect` | Checks and records an expectation: `visible`, `hidden`, `text`, `value`, `count`, `url`. |
+| `refraction_record_finish` | Writes the recording and spec, then replays it once, headless. |
+| `refraction_record_abort` | Discards the current recording. |
+| `refraction_run` | Runs recorded flows with Playwright (`flow_ids`, `repeat_each`). |
+
+## Development
+
+| Command | What it does |
+|---|---|
+| `pnpm demo` | Runs the demo app on http://localhost:5173 |
+| `pnpm test` | Builds the MCP server, then runs all Vitest tests |
+| `pnpm lint` | Biome lint and format check |
+| `pnpm format` | Biome auto-fix (code only; Markdown is excluded) |
+| `pnpm typecheck` | TypeScript check for every package |
+| `pnpm build` | Builds the MCP server bundle |
+
+```
+packages/
+  core/      schemas (config, flows, recordings), secret placeholders, locator quality check
+  browser/   Playwright session driven by snapshot refs; the recorder
+  codegen/   recording → Playwright spec, login setup files, config
+  runner/    runs Playwright and summarizes the JSON report
+  mcp/       the MCP server (published as refraction-mcp later)
+examples/
+  demo-app/      Vite + React + Hono invoices app used to test Refraction
+  demo-project/  a user-style project that tests the demo app
+docs/            project plan, architecture, decisions (ADRs), analyses, plans, changelogs
+```
+
+This repo is built with a document-driven workflow for coding agents. Read [CLAUDE.md](CLAUDE.md)
+before contributing. Every non-trivial change goes through an analysis, a plan and a changelog in
+`docs/`.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| The demo page is blank white | Open **http://localhost:5173** while `pnpm demo` is running. Opening `index.html` as a file is always blank. |
+| `Port 5173 is in use` | Another `pnpm demo` is already running. Use it, or stop it first. |
+| `Executable doesn't exist … ms-playwright` | Run `pnpm browsers`. |
+| `Persona "admin" is not logged in yet` | Record the login flow first: id `_login.admin`, kind `login`. |
+| `Missing secret: set REFRACTION_ADMIN_PASSWORD` | Create `.env.refraction` in the project folder (step 1 of "Try it"). |
+| `No .refraction/config.yaml in …` | Start `claude` (and register the MCP server) from the project folder, not the repo root. |
+| The replay fails because of old data | Restart `pnpm demo`; its data lives in memory and resets on restart. |
+| `nvm` / `node` not found right after installing | Open a new terminal so it picks up the updated `PATH`. |
+
+## Documentation
+
+- [Project plan](docs/PROJECT_PLAN.md): purpose, scope, milestones
+- [Architecture](docs/ARCHITECTURE.md): components, MCP tools, formats, tech stack
+- [Decisions](docs/DECISIONS.md): ADR log
+- [Brand](docs/assets/logo/README.md): logo, favicon, palette
