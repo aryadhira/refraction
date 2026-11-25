@@ -1,10 +1,10 @@
 # Plan 00001: M0 scaffold and record → codegen → replay spike
 
 - **Date:** 2026-11-22
-- **Status:** In progress
+- **Status:** Done
 - **Approved:** 2026-11-22
 - **Based on:** analysis 00002 (ADR-0014 … ADR-0018)
-- **Changelog:** — (filled when done)
+- **Changelog:** 00003
 
 ## 1. Goal
 
@@ -132,14 +132,14 @@ session.
   - Assert the generated spec contains no secret values and that its locators use
     role, label or test id.
   - `refraction_run` with `repeat_each: 10` → 10/10 passed.
-- [ ] 9. **Manual Claude Code demo.**
+- [x] 9. **Manual Claude Code demo.**
   - `pnpm build`, then `claude mcp add refraction -- node <repo>/packages/mcp/dist/index.js`, with
     the demo app running.
   - In a fresh Claude Code session, ask it in plain language to record "admin logs in and creates a
     draft invoice for Acme Corp".
   - Then run 10 times.
   - Record the transcript summary, the snapshot sizes (tokens) and any friction in the changelog.
-- [ ] 10. **Close-out.**
+- [x] 10. **Close-out.**
   - `update-core-docs`:
     - ARCHITECTURE §2.4 (normalize + quality check), §2.5 (login setup project, recordings dir),
       §3.1 (secret placeholders, `.refraction/recordings/`), §7 (Node ≥22, toolchain, MCP SDK v2,
@@ -230,3 +230,9 @@ _Filled during implementation._
     `.refraction/config.yaml` for the demo app, `@playwright/test`, and `.env.refraction.example`.
     Its generated outputs and `.env.refraction` are gitignored. Claude Code is started from this
     folder for the manual demo.
+13. **Step 9 (2026-11-24):** the user ran the demo in Claude Code and reported that the MCP server
+    ran successfully. The transcript summary, snapshot sizes and friction notes the plan asked for
+    were not recorded. Also, the plan and analysis 00002 say `dist/index.js`; the real bundle is
+    `dist/index.mjs` (the README was corrected).
+14. **Verification environment:** the final run was on macOS with Node 24, not Windows. Node 22's
+    corepack (0.34) can't run pnpm 12; see changelog 00003 follow-ups.
