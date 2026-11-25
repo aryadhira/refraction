@@ -354,3 +354,46 @@ describe('helpers and schemas', () => {
     expect(run.summary.passed).toBe(1);
   });
 });
+
+describe('classifyTest: a failed reset', () => {
+  it('env: the reset command failed before the run, and nothing else is looked at', () => {
+    const c = classifyTest({
+      project: 'flows',
+      status: 'failed',
+      attempts: [],
+      resetError: 'exit 3: could not connect to the database',
+    });
+    expect(c.class).toBe('env');
+    expect(c.reason).toMatch(/reset command failed.*nothing was run.*could not connect/);
+  });
+
+  it('env: the fixture could not reset before a retry or repetition', () => {
+    const message = 'Error: Refraction reset command failed (exit 1): seed script crashed';
+    const c = classifyTest({
+      project: 'flows',
+      status: 'failed',
+      attempts: [{ status: 'failed', error: message, steps: [] }],
+    });
+    expect(c.class).toBe('env');
+    expect(c.reason).toMatch(/before a retry or repetition.*seed script crashed/);
+  });
+
+  it('beats a guardrail decision in the same test', () => {
+    const ev = evidence({
+      decisions: [{ layer: 3, kind: 'action', outcome: 'blocked', target: 'a', reason: 'r' }],
+    });
+    const c = classifyTest({
+      project: 'flows',
+      status: 'failed',
+      attempts: [
+        {
+          status: 'failed',
+          error: 'Error: Refraction reset command failed (exit 1)',
+          steps: [],
+          evidence: ev,
+        },
+      ],
+    });
+    expect(c.class).toBe('env');
+  });
+});

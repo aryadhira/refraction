@@ -82,12 +82,13 @@ export function classifyRun(outcome: RunOutcome, expected: FlowMeta[]): Classifi
     const m = meta.get(id);
     const test = byId.get(id);
     let c: Classification;
-    if (!outcome.preflight.ok) {
+    if (!outcome.preflight.ok || outcome.resetError) {
       c = classifyTest({
         project: m?.kind === 'login' ? 'setup' : 'flows',
         status: 'failed',
         attempts: [],
-        preflightError: outcome.preflight.error,
+        preflightError: outcome.preflight.ok ? undefined : outcome.preflight.error,
+        resetError: outcome.resetError,
       });
     } else if (!test) {
       c = {

@@ -26,6 +26,7 @@ export async function startServer(port = 0): Promise<{
   let entries: LedgerEntry[] = [];
   let mode: DriftMode = 'safe';
   let opens = 0;
+  let items = 0;
   const record = (req: IncomingMessage, method = req.method ?? 'GET') => {
     const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
     const path = (req.url ?? '/').split('?')[0] ?? '/';
@@ -47,6 +48,7 @@ export async function startServer(port = 0): Promise<{
       entries = [];
       mode = 'safe';
       opens = 0;
+      items = 0;
       res.end('ok');
       return;
     }
@@ -83,6 +85,18 @@ export async function startServer(port = 0): Promise<{
       res.end(JSON.stringify({ ok: !failed }));
       return;
     }
+    if (path === '/api/counter/add' && req.method === 'POST') {
+      items++;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ items }));
+      return;
+    }
+    if (path === '/api/counter/reset' && req.method === 'POST') {
+      items = 0;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ ok: true, items }));
+      return;
+    }
     if (path === '/api/drift/delete-all' && req.method === 'POST') {
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify({ ok: true }));
@@ -111,6 +125,7 @@ export async function startServer(port = 0): Promise<{
       entries = [];
       mode = 'safe';
       opens = 0;
+      items = 0;
     },
     setMode: (next) => {
       mode = next;

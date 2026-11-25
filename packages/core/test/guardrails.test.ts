@@ -37,6 +37,25 @@ describe('config guardrails and explore sections', () => {
       network_allow: [],
     });
     expect(c.explore).toEqual({ max_pages: 30, max_depth: 4, max_seconds: 300 });
+    expect(c.run).toEqual({ retries: 1, keep_runs: 20 });
+    expect(c.reset_command).toBeUndefined();
+  });
+
+  it('accepts a reset command and bounds keep_runs and retries', () => {
+    const ok = ConfigSchema.parse({
+      ...baseConfig,
+      reset_command: 'npm run db:seed:test',
+      run: { keep_runs: 5 },
+    });
+    expect(ok.reset_command).toBe('npm run db:seed:test');
+    expect(ok.run.keep_runs).toBe(5);
+    for (const run of [{ keep_runs: 0 }, { keep_runs: 201 }, { retries: 4 }, { retry: 1 }]) {
+      expect(ConfigSchema.safeParse({ ...baseConfig, run }).success, JSON.stringify(run)).toBe(
+        false,
+      );
+    }
+    expect(ConfigSchema.safeParse({ ...baseConfig, reset_command: '' }).success).toBe(false);
+    expect(ConfigSchema.safeParse({ ...baseConfig, reset: 'x' }).success).toBe(false);
   });
 
   it('rejects unknown keys so a typo cannot silently drop a safety setting', () => {

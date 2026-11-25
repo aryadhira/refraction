@@ -27,9 +27,14 @@ describe('the generated support source', () => {
     expect(PAGE_GUARD_SOURCE).not.toMatch(/node:|process\./);
   });
 
-  it('the fixture imports only Playwright and two Node modules, and exports createTest', () => {
+  it('the fixture imports only Playwright and three Node modules, and exports createTest', () => {
     const imports = [...FIXTURE_SOURCE.matchAll(/^import .* from "(.+)";$/gm)].map((m) => m[1]);
-    expect(imports.sort()).toEqual(['@playwright/test', 'node:fs', 'node:path']);
+    expect(imports.sort()).toEqual([
+      '@playwright/test',
+      'node:child_process',
+      'node:fs',
+      'node:path',
+    ]);
     expect(FIXTURE_SOURCE.toLowerCase()).not.toContain('zod');
     expect(FIXTURE_SOURCE).toMatch(/^export \{[^}]*createTest[^}]*\};$/m);
   });

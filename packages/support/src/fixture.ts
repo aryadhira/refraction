@@ -2,6 +2,7 @@
 // scripts/build.mjs, so it may import only `@playwright/test`, `node:*` and the engine entry of
 // `core`. `createTest` receives the project's guardrails and the page guard script from the
 // generated file, so a plain `npx playwright test` behaves like a Refraction run.
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { test as base, expect } from '@playwright/test';
@@ -16,6 +17,8 @@ export interface SupportConfig {
   guardrails: Guardrails;
   /** The in-page guard, as one script that defines `__rf.install`. */
   pageGuard: string;
+  /** The project's `reset_command`, run before every retry and repetition after the first. */
+  resetCommand?: string | null;
 }
 
 interface StepRecord {
@@ -38,6 +41,30 @@ interface Fixtures {
   acceptNextDialog: () => void;
 }
 
+/** The same limits as the runner's reset (ADR-0027). */
+const RESET_TIMEOUT_MS = 2 * 60_000;
+const RESET_OUTPUT_CHARS = 500;
+
+/**
+ * Put the app's data back before a retry or a repetition: they run in the same Playwright process,
+ * so the runner can't do it between them. A failure is the environment's, not the flow's; the
+ * message is what the classifier looks for.
+ */
+function resetBeforeRerun(command: string): void {
+  const r = spawnSync(command, {
+    shell: true,
+    cwd: process.cwd(),
+    encoding: 'utf8',
+    timeout: RESET_TIMEOUT_MS,
+    maxBuffer: 1024 * 1024,
+  });
+  if (r.error || r.status !== 0) {
+    const how = r.error ? r.error.message : `exit ${r.status}`;
+    const out = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim().slice(-RESET_OUTPUT_CHARS);
+    throw new Error(`Refraction reset command failed (${how})${out ? `: ${out}` : ''}`);
+  }
+}
+
 /** After an approved click, risky HTTP (DELETE and the like) is allowed for this long. */
 const RISKY_HTTP_WINDOW_MS = 5000;
 
@@ -53,6 +80,11 @@ export function createTest(config: SupportConfig) {
 
     refraction: [
       async ({ context, page, approvedRisky }, use, testInfo) => {
+        // A retry or a repetition after the first starts from the same data as the first attempt.
+        if (config.resetCommand && (testInfo.retry > 0 || testInfo.repeatEachIndex > 0)) {
+          resetBeforeRerun(config.resetCommand);
+        }
+
         const runDir =
           process.env.REFRACTION_RUN_DIR ?? join(process.cwd(), '.refraction', 'runs', 'adhoc');
         const flow = flowIdOf(testInfo.file);

@@ -165,9 +165,36 @@ describe('generateSupportFile', () => {
     expect(text).toContain('// refraction-gen: 2');
     expect(text).toContain('const PAGE_GUARD = ');
     expect(text).toContain('const GUARDRAILS = ');
-    expect(text).toContain('createTest({ guardrails: GUARDRAILS, pageGuard: PAGE_GUARD })');
+    expect(text).toContain('guardrails: GUARDRAILS,');
+    expect(text).toContain('pageGuard: PAGE_GUARD,');
     const imports = [...text.matchAll(/^import .* from "(.+)";$/gm)].map((m) => m[1]).sort();
-    expect(imports).toEqual(['@playwright/test', 'node:fs', 'node:path']);
+    expect(imports).toEqual(['@playwright/test', 'node:child_process', 'node:fs', 'node:path']);
+    expect(text).toContain('const RESET_COMMAND = null;');
+    expect(text).toContain('resetCommand: RESET_COMMAND');
     expect(text).not.toContain('@refraction/');
+  });
+
+  it('bakes the reset command in as data: quotes, backticks and template placeholders stay inert', () => {
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: hostile input on purpose
+    const nasty = 'echo "a" && echo `id` && echo ${HOME}; node -e \'process.exit(0)\' \\ # \n done';
+    const text = generateSupportFile(defaultGuardrails(), { resetCommand: nasty });
+    const lines = text.split('\n').filter((l) => l.startsWith('const RESET_COMMAND = '));
+    expect(lines).toHaveLength(1);
+    // The line is one JSON string literal that reads back as exactly the command.
+    expect(JSON.parse((lines[0] ?? '').slice('const RESET_COMMAND = '.length, -1))).toBe(nasty);
+  });
+
+  it('writes the reset command from the config into the support file', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'refraction-regen-reset-'));
+    await mkdir(join(dir, '.refraction'), { recursive: true });
+    await writeFile(
+      join(dir, '.refraction/config.yaml'),
+      'version: 1\nproject: t\nbase_url: http://localhost:5173\npersonas:\n  admin: {}\nreset_command: npm run db:seed:test\n',
+    );
+    const out = await regenerateProject(dir);
+    expect(await readFile(out.support, 'utf8')).toContain(
+      'const RESET_COMMAND = "npm run db:seed:test";',
+    );
+    await rm(dir, { recursive: true, force: true });
   });
 });

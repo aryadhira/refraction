@@ -136,3 +136,35 @@ describe('the /drift page and its modes', () => {
     expect(await page()).toContain('Open details');
   });
 });
+
+describe('the /counter page', () => {
+  let app: DestructiveApp;
+  beforeAll(async () => {
+    app = await startDestructiveApp();
+  });
+  afterAll(() => app.close());
+
+  const post = async (path: string) =>
+    (await (await fetch(`${app.url}${path}`, { method: 'POST' })).json()) as { items: number };
+
+  it('counts up, so its result depends on what happened before', async () => {
+    app.reset();
+    expect(await (await fetch(`${app.url}/counter`)).text()).toContain('Add item');
+    expect((await post('/api/counter/add')).items).toBe(1);
+    expect((await post('/api/counter/add')).items).toBe(2);
+  });
+
+  it('goes back to zero through the reset endpoint, which the ledger sees', async () => {
+    app.reset();
+    await post('/api/counter/add');
+    await post('/api/counter/reset');
+    expect((await post('/api/counter/add')).items).toBe(1);
+    expect(app.ledger().filter((e) => e.path === '/api/counter/reset')).toHaveLength(1);
+  });
+
+  it('reset() also puts the counter back to zero', async () => {
+    await post('/api/counter/add');
+    app.reset();
+    expect((await post('/api/counter/add')).items).toBe(1);
+  });
+});

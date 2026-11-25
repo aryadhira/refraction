@@ -18,7 +18,8 @@ import {
   statusView,
 } from './flows';
 import { projectDir, Recorder } from './recording-state';
-import { chooseFlows, executeRun, getRunTool, runView } from './runs';
+import { resetTool } from './reset';
+import { chooseFlows, executeRun, getRunTool, reportTool, runView } from './runs';
 
 export const VERSION = '0.0.0';
 
@@ -31,7 +32,8 @@ A flow is only recorded while its approval matches its current steps: editing a 
 Use "{{persona.username}}" and "{{persona.password}}" as fill values for credentials; never type real secrets.
 Guardrails are enforced in code: risky actions (delete, pay, send, …), other hosts and payment or email APIs are blocked.
 A "BLOCKED by Refraction guardrail" error is final: do not retry, do not look for another way to trigger it, and tell the user.
-Only the user can allow a risky step, by approving the flow with that step listed in approved_risky_steps.`;
+Only the user can allow a risky step, by approving the flow with that step listed in approved_risky_steps.
+If the project has a reset_command in its config, Refraction runs it before every run and recording so flows start from the same data; a failed reset is "env", not a test result. refraction_report gives an HTML report of a run to show the user.`;
 
 type Content = { type: 'text'; text: string };
 
@@ -360,6 +362,26 @@ export function createServer(recorder = new Recorder()): McpServer {
       const flows = await chooseFlows(dir, flow_ids);
       return ok(runView(await executeRun(dir, { flows, repeatEach: repeat_each, trigger: 'run' })));
     }),
+  );
+
+  server.registerTool(
+    'refraction_reset',
+    {
+      description:
+        "Run the project's reset_command (from .refraction/config.yaml) now, to put the app's data back to a known state. Refraction also runs it before every run and before recording a flow. Takes no input: the command can only come from the config.",
+      inputSchema: z.object({}),
+    },
+    guarded(async () => ok(await resetTool(projectDir()))),
+  );
+
+  server.registerTool(
+    'refraction_report',
+    {
+      description:
+        'The HTML report of a run (the latest by default): one static page with the class of every flow, the failing step, expected and received, the steps in plain language and screenshots of flows that did not pass. Returns its path and a file:// link to show the user. It does not open a browser.',
+      inputSchema: z.object({ run_id: z.string().optional() }),
+    },
+    guarded(async ({ run_id }) => ok(await reportTool(projectDir(), run_id))),
   );
 
   server.registerTool(

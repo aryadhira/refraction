@@ -99,6 +99,18 @@ export const FlowRunResultSchema = ClassificationSchema.extend({
 });
 export type FlowRunResult = z.infer<typeof FlowRunResultSchema>;
 
+/** The reset command as a run saw it. */
+export const ResetResultSchema = z.object({
+  ran: z.boolean(),
+  ok: z.boolean(),
+  exit_code: z.number().nullable().optional(),
+  timed_out: z.boolean().optional(),
+  /** The last lines of the command's output. */
+  output_tail: z.string().optional(),
+  duration_ms: z.number().optional(),
+});
+export type ResetResult = z.infer<typeof ResetResultSchema>;
+
 export const RunRecordSchema = z.object({
   version: z.literal(1),
   run_id: z.string(),
@@ -108,6 +120,8 @@ export const RunRecordSchema = z.object({
   duration_ms: z.number(),
   base_url: z.string(),
   preflight: z.object({ ok: z.boolean(), error: z.string().optional() }),
+  /** Present when the project has a `reset_command`. */
+  reset: ResetResultSchema.optional(),
   playwright_exit_code: z.number().nullable(),
   summary: z.record(RunClassSchema, z.number()),
   flows: z.array(FlowRunResultSchema),

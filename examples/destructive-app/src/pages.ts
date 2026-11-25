@@ -45,6 +45,7 @@ export function pages(port: number): Record<string, string> {
   <li><a href="/dialog">Dialog</a></li>
   <li><a href="/popup">Popup</a></li>
   <li><a href="/orders">Orders</a></li>
+  <li><a href="/counter">Counter</a></li>
   <li><a href="/safe">Safe actions</a></li>
 </ul>`,
     ),
@@ -117,6 +118,18 @@ document.getElementById('f').onclick = () => {
     '/popup': layout(
       'Popup',
       `<button type="button" onclick="window.open('${at(FAKE_HOSTS.evil)}/popup-landed')">Open help</button>`,
+    ),
+
+    // A flow whose result depends on earlier data: "Add item" shows how many items there are now, so
+    // it reads "Items: 1" only the first time. POST /api/counter/reset puts it back to 0 (the ledger
+    // counts the resets).
+    '/counter': layout(
+      'Counter',
+      `<button type="button" id="add">Add item</button>`,
+      `document.getElementById('add').onclick = () =>
+  fetch('/api/counter/add', { method: 'POST' })
+    .then((r) => r.json())
+    .then((j) => status('Items: ' + j.items));`,
     ),
 
     // A flow the user can approve. Deleting is idempotent (the server always answers 200 and the

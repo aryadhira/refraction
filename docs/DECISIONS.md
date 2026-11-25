@@ -33,6 +33,7 @@
 | ADR-0024 | The run path goes through a generated support file, regenerated before every run (refines ADR-0005, ADR-0009) | Accepted | 2026-11-25 |
 | ADR-0025 | Run-mode guard: in-page action check by approved target, network check in Node (refines ADR-0020, ADR-0021, ADR-0023) | Accepted | 2026-11-25 |
 | ADR-0026 | Classification rules, evidence and the `unknown` class (refines ARCHITECTURE §2.5) | Accepted | 2026-11-25 |
+| ADR-0027 | The reset command, the static HTML report and run retention (refines ADR-0007, ADR-0024) | Accepted | 2026-11-25 |
 
 ## Log
 
@@ -823,6 +824,61 @@ The rules read Playwright's error wording (`expect(…) failed`, `locator.click:
 violation`, `waiting for`, `locator resolved to`); tests use real messages and a Playwright upgrade
 that changes them fails a test. Run-time reset, the HTML report and run retention follow in plan 3b.
 
+### ADR-0027: The reset command, the static HTML report and run retention (refines ADR-0007, ADR-0024)
+
+- **Date:** 2026-11-25
+- **Status:** Accepted
+- **Source:** plan 00005 (analysis 00006)
+
+**Context**
+ADR-0007 left test-user state to the user ("a reset strategy"). A flow that changes data could not be
+run twice, and the replay that ends a recording ran on data the recording had already changed. Runs
+needed something a person can open, and each run leaves a folder that nothing removes.
+
+**Decision**
+1. **`reset_command`** is a shell string in `.refraction/config.yaml`, run from the project root with
+   the process environment, with a 2 minute timeout, in its own process group (killed as a group), and
+   the last 8 KB of output kept. It comes from the config **only**: never from tool input, with the
+   same trust as an npm script.
+2. **When it runs:** once per run, after the pre-flight and before Playwright (a failure stops the
+   run; every flow is `env`, with the command's output); before `refraction_record_start` for normal
+   flows (not login flows), so a recording starts from the state every run starts from; on demand
+   through `refraction_reset`; and, from the generated support file, before every **retry** and every
+   **repetition after the first** (`testInfo.retry` and `repeatEachIndex`), which share a Playwright
+   process with the first attempt. Flows are not reset between each other. A failed reset in the
+   fixture surfaces as `Refraction reset command failed` and is classified `env`.
+3. **The support file runs a command.** It gains one function using `node:child_process`, with the
+   command baked in as a JSON string literal (quotes, backticks and template placeholders stay data).
+   The imports of the support file are now `@playwright/test`, `node:fs`, `node:path` and
+   `node:child_process`, enforced by a test.
+4. **The report** is one static HTML file, `report.html`, written after every run into the run
+   folder (and by `refraction_report`, which returns its path and a `file://` link; Refraction never
+   opens a browser). It has no script and no network, a Content-Security-Policy that forbids both,
+   and every piece of text from the app, Playwright or a flow is HTML-escaped. Screenshots are
+   embedded only for flows that did not pass (the failing step's first) under an 8 MB cap; what was
+   left out is stated.
+5. **Retention:** `run.keep_runs` (default 20, 1 to 200). After each run the runner deletes older runs,
+   and only folders directly under `.refraction/runs/` whose name is a run id **and** that contain a
+   `run.json`, never the run just made. `adhoc`, files, look-alikes and symlinks are left alone.
+
+**Alternatives considered**
+
+1. A reset command per persona: rejected; one command that restores the app's data is what flows
+   share, and per-persona reset is not needed yet.
+2. Reset before every test: rejected for now; slow, and flows should not depend on one another.
+3. Embedding every screenshot: rejected; a single file would grow to megabytes for passing flows.
+4. A report with a small script for expanding sections: rejected; `<details>` does it without any
+   script, which keeps the file safe to share.
+5. Opening the report in the browser from the tool: rejected; a tool opening windows on the user's
+   machine is surprising.
+
+**Consequences**
+- Refraction and a generated file execute a shell command from the user's config. It is shown in
+  `refraction_reset` results, and a hung command that detaches on purpose is outside what it can stop.
+  On Windows the process tree is stopped with `taskkill` (not tested on that platform).
+- The fixture's reset uses `spawnSync` and stops only the shell on timeout, not its children.
+- A report that is regenerated later reflects the flow names and steps as they are then.
+
 ## Revision history
 
 | Date       | Change                                                                                  | Ref             |
@@ -834,3 +890,4 @@ that changes them fails a test. Run-time reset, the HTML report and run retentio
 | 2026-11-24 | Added ADR-0020 (guardrail scope refinements) | plan 00002 |
 | 2026-11-25 | Added ADR-0021 (approval), ADR-0022 (flow files), ADR-0023 (approved dialogs) | plan 00003 |
 | 2026-11-25 | Added ADR-0024 (generated support file), ADR-0025 (run-mode guard), ADR-0026 (classification) | plan 00004 |
+| 2026-11-25 | Added ADR-0027 (reset command, HTML report, run retention) | plan 00005 |

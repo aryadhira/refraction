@@ -16,8 +16,8 @@
 > **Status: early (M1 in progress).** The record → generate → replay loop works and is tested end
 > to end. **Recording and running are guarded** (see [Guardrails](#guardrails)), flows are files you
 > approve (see [Flows and approval](#flows-and-approval)), and every run says what kind of failure
-> it found (see [What a run tells you](#what-a-run-tells-you)). App exploration, `init`, a reset
-> hook, the HTML report and the web portal are **not built yet** (see the
+> it found (see [What a run tells you](#what-a-run-tells-you)), with an HTML report to open. App
+> exploration, `init` and the web portal are **not built yet** (see the
 > [roadmap](docs/PROJECT_PLAN.md#6-milestones)). Use dev or test environments only. Never point
 > Refraction at a production app.
 
@@ -249,6 +249,23 @@ can't delete anything, and records the evidence. Flows get one retry by default 
 in the config). Known limit: an app that rewrites its whole page with `document.open()` drops the
 in-page guard.
 
+## Resetting data and the report
+
+**`reset_command`.** If a flow changes data (it adds an invoice, deletes an order), running it twice
+sees different data the second time. Put a command in `.refraction/config.yaml` that puts the app
+back to a known state, for example `reset_command: npm run db:seed:test`. Refraction runs it from
+your project folder before every run, before it records a flow, and again before every retry and
+every repetition (`repeat_each`). If it fails, nothing is run and the result is `env`, with the
+command's output. The command comes only from this file, never from the agent; `refraction_reset`
+runs it on demand. Flows are not reset between each other, so make them clean up after themselves
+or not depend on one another.
+
+**The report.** Every run writes `report.html` into its folder under `.refraction/runs/`: one page
+with the class of each flow, the failing step, what was expected and what was seen, the steps in
+plain language and screenshots of the flows that did not pass. It needs no server, so you can send it
+to someone. Ask your agent for it with `refraction_report`. Refraction keeps the last 20 runs
+(`run: { keep_runs: 20 }`) and only ever deletes folders it made itself.
+
 ## MCP tools
 
 | Tool | What it does |
@@ -266,6 +283,8 @@ in-page guard.
 | `refraction_record_abort` | Discards the current recording. |
 | `refraction_run` | Runs the **active** flows with Playwright (`flow_ids`, `repeat_each`) and classifies each result. |
 | `refraction_run_get` | Reads an earlier run by id: classes, failing steps, evidence paths. |
+| `refraction_report` | The HTML report of a run (the latest by default): its path and a `file://` link. |
+| `refraction_reset` | Runs the `reset_command` from the config now. |
 
 ## Development
 

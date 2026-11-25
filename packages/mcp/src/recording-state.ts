@@ -22,6 +22,7 @@ import {
   resolveGuardrails,
   writeFlow,
 } from '@refraction/core';
+import { resetForRecording } from './reset';
 import { executeRun } from './runs';
 
 export const projectDir = () => process.env.REFRACTION_PROJECT_DIR ?? process.cwd();
@@ -55,6 +56,8 @@ export interface Replay {
   expected?: string;
   received?: string;
   evidence: FlowRunResult['evidence'];
+  /** The run's HTML report, relative to the project. */
+  report?: string;
 }
 
 export interface FinishResult {
@@ -113,6 +116,9 @@ export class Recorder {
     // Layer 1: never start on a host that isn't allowed (Session checks again).
     const guardrails = resolveGuardrails(config);
     assertBaseUrlAllowed(config.base_url, guardrails);
+    // A recording changes data too: start from the state every run starts from, so the replay that
+    // ends it (which resets first) checks the same thing. Login flows don't change data.
+    if (file.kind === 'flow') await resetForRecording(dir, config.reset_command);
     loadProjectEnv(dir);
     const session = await Session.launch({
       guardrails,
@@ -169,6 +175,7 @@ export class Recorder {
       ...(mine?.expected ? { expected: mine.expected } : {}),
       ...(mine?.received ? { received: mine.received } : {}),
       evidence: mine?.evidence ?? {},
+      ...(run.report ? { report: run.report.path } : {}),
     };
 
     // Move the flow forward, unless it was edited while the agent was recording: this recording

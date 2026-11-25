@@ -39,12 +39,19 @@ export const ExploreConfigSchema = z.strictObject({
 /** How runs behave. Retries are what makes a flaky flow visible: failed, then passed. */
 export const RunConfigSchema = z.strictObject({
   retries: z.number().int().min(0).max(3).default(1),
+  /** How many runs to keep in `.refraction/runs/`; older ones are deleted after each run. */
+  keep_runs: z.number().int().min(1).max(200).default(20),
 });
 
 export const ConfigSchema = z.strictObject({
   version: z.literal(1),
   project: z.string().min(1),
   base_url: z.url(),
+  /**
+   * A shell command that puts the app's data back to a known state, run from the project root by
+   * the user's shell. It comes from this file only, never from tool input (ADR-0027).
+   */
+  reset_command: z.string().min(1).optional(),
   personas: z
     .record(PersonaNameSchema, PersonaSchema)
     .refine((p) => Object.keys(p).length > 0, 'define at least one persona'),

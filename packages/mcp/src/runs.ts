@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { regenerateProject, specFileNameFor } from '@refraction/codegen';
 import {
   effectiveStatus,
@@ -18,9 +19,13 @@ import {
 import {
   classifyRun,
   type FlowMeta,
+  pruneRuns,
+  RUN_ID_PATTERN,
   RUNS_DIR,
   type RunOutcome,
   runFlows,
+  type WrittenReport,
+  writeReport,
 } from '@refraction/runner';
 import { mustRead, statusView } from './flows';
 
@@ -60,6 +65,11 @@ export interface ExecutedRun {
   stale: string[];
   /** Recordings that could not be turned into specs, with the reason. */
   skipped: { file: string; error: string }[];
+  /** The HTML report, unless it could not be written. */
+  report?: WrittenReport;
+  reportError?: string;
+  /** Runs deleted to keep the newest `run.keep_runs`. */
+  pruned: string[];
 }
 
 const metaOf = (f: FlowFile): FlowMeta => ({
@@ -84,6 +94,8 @@ export async function executeRun(dir: string, opts: ExecuteOptions): Promise<Exe
     baseUrl: config.base_url,
     files: opts.flows.map((f) => specFileNameFor(f)),
     repeatEach: opts.repeatEach,
+    // From the config only, never from tool input (ADR-0027).
+    resetCommand: config.reset_command,
   });
   const classified = classifyRun(outcome, all.map(metaOf));
 
@@ -104,6 +116,7 @@ export async function executeRun(dir: string, opts: ExecuteOptions): Promise<Exe
     duration_ms: outcome.durationMs,
     base_url: config.base_url,
     preflight: outcome.preflight,
+    ...(outcome.reset ? { reset: outcome.reset } : {}),
     playwright_exit_code: outcome.exitCode,
     summary,
     flows,
@@ -121,7 +134,17 @@ export async function executeRun(dir: string, opts: ExecuteOptions): Promise<Exe
       stale.push(r.flow_id);
     }
   }
-  return { record, outcome, stale, skipped: regenerated.skipped };
+
+  // The report is for people: a failure to write it must not hide the result.
+  let report: WrittenReport | undefined;
+  let reportError: string | undefined;
+  try {
+    report = await writeReport(dir, record.run_id);
+  } catch (e) {
+    reportError = (e as Error).message.split('\n')[0];
+  }
+  const pruned = await pruneRuns(dir, config.run.keep_runs, record.run_id).catch(() => []);
+  return { record, outcome, stale, skipped: regenerated.skipped, report, reportError, pruned };
 }
 
 /** The result of a run, shaped for the agent. */
@@ -148,6 +171,26 @@ export function runView(run: ExecutedRun) {
     duration_ms: record.duration_ms,
     run_dir: join(RUNS_DIR, record.run_id),
     ...(record.preflight.ok ? {} : { preflight: record.preflight }),
+    ...(run.report
+      ? {
+          report: {
+            path: run.report.path,
+            bytes: run.report.bytes,
+            ...(run.report.imagesOmitted ? { images_omitted: run.report.imagesOmitted } : {}),
+          },
+        }
+      : {}),
+    ...(run.reportError ? { report_error: run.reportError } : {}),
+    ...(record.reset
+      ? {
+          reset: {
+            ok: record.reset.ok,
+            exit_code: record.reset.exit_code,
+            duration_ms: record.reset.duration_ms,
+          },
+        }
+      : {}),
+    ...(run.pruned.length ? { pruned_runs: run.pruned.length } : {}),
     ...(run.stale.length ? { marked_stale: run.stale } : {}),
     ...(run.skipped.length ? { unreadable_recordings: run.skipped } : {}),
     ...(record.global_errors.length ? { global_errors: record.global_errors } : {}),
@@ -174,6 +217,35 @@ export async function getRunTool(dir: string, runId: string) {
     ...record,
     flows: record.flows.map((f) => ({ ...f, next_step: nextStepFor(f) })),
     run_dir: join(RUNS_DIR, record.run_id),
+  };
+}
+
+/** The newest run id that has a stored result. */
+export async function latestRunId(dir: string): Promise<string | undefined> {
+  const root = join(dir, RUNS_DIR);
+  if (!existsSync(root)) return undefined;
+  return (await readdir(root))
+    .filter((n) => RUN_ID_PATTERN.test(n) && existsSync(join(root, n, 'run.json')))
+    .sort()
+    .at(-1);
+}
+
+/** The HTML report of a run (the latest by default), written fresh from the stored run. */
+export async function reportTool(dir: string, runId?: string) {
+  const id = runId ?? (await latestRunId(dir));
+  if (!id) throw new Error('There are no runs yet; call refraction_run first.');
+  if (!existsSync(join(dir, RUNS_DIR, id, 'run.json'))) {
+    throw new Error(`No run "${id}". Call refraction_run_get without a run_id to see the latest.`);
+  }
+  const written = await writeReport(dir, id);
+  return {
+    run_id: id,
+    path: written.path,
+    url: pathToFileURL(join(dir, written.path)).href,
+    bytes: written.bytes,
+    images_embedded: written.imagesEmbedded,
+    images_omitted: written.imagesOmitted,
+    note: 'Open this file in a browser. It is one static page; screenshots are included for flows that did not pass.',
   };
 }
 

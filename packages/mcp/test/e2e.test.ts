@@ -109,6 +109,8 @@ describe('M0 record → codegen → replay through MCP', () => {
       'refraction_record_abort',
       'refraction_record_finish',
       'refraction_record_start',
+      'refraction_report',
+      'refraction_reset',
       'refraction_run',
       'refraction_run_get',
       'refraction_snapshot',

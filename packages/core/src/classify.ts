@@ -25,6 +25,8 @@ export interface ClassifyInput {
   setupFailed?: boolean;
   /** The pre-flight request to base_url failed. */
   preflightError?: string;
+  /** The reset command failed before the run, with its output. Nothing was run. */
+  resetError?: string;
   /** The persona, for the message. */
   persona?: string;
 }
@@ -36,6 +38,8 @@ export const stripAnsi = (s: string): string => s.replace(ANSI, '');
 const CONNECTION =
   /net::ERR_(?:CONNECTION_REFUSED|CONNECTION_RESET|CONNECTION_TIMED_OUT|CONNECTION_CLOSED|NAME_NOT_RESOLVED|ADDRESS_UNREACHABLE|INTERNET_DISCONNECTED)|\bECONNREFUSED\b|\bENOTFOUND\b|\bECONNRESET\b/;
 const MISSING_SECRET = /Missing secret/;
+/** The generated fixture's message when the reset before a retry or repetition fails. */
+export const RESET_FAILED = /Refraction reset command failed/;
 /** `locator.click:`, `page.goto:`, `frame.fill:` and so on: an action, as opposed to an expectation. */
 const ACTION_ERROR = /^(?:\w*Error: )?(?:page|locator|frame|elementHandle)\.(\w+):/;
 const EXPECT_ERROR = /^(?:\w*Error: )?expect(?:\.\w+)?\(/;
@@ -94,6 +98,12 @@ export function classifyTest(input: ClassifyInput): Classification {
       reason: `The dev server is not reachable: ${input.preflightError}. Nothing was run.`,
     });
   }
+  if (input.resetError) {
+    return done({
+      class: 'env',
+      reason: `The reset command failed, so nothing was run: ${input.resetError}`,
+    });
+  }
   if (input.setupFailed) {
     return done({
       class: 'env',
@@ -117,6 +127,15 @@ export function classifyTest(input: ClassifyInput): Classification {
   const { step, error } = failingStep(last);
   const where = step ? ` in step ${step.id} ("${step.title}")` : '';
   const stepRef = step ? { failing_step: step } : {};
+
+  // A failed reset before a retry or repetition is the environment, whatever step it surfaced in.
+  if (RESET_FAILED.test(error)) {
+    return done({
+      class: 'env',
+      reason: `The reset command failed before a retry or repetition: ${firstLine(error)}`,
+      ...stepRef,
+    });
+  }
 
   // 1. A guardrail stopped something in the failing step.
   const blocked = blockedIn(last.evidence, step?.id);

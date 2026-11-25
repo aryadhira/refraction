@@ -1,10 +1,10 @@
 # Refraction — Architecture
 
 > Source of truth for components, data flow, formats, data model and tech stack. Read at the start
-> of every session. Status: **M0 implemented** (record → codegen → replay). M1 slices 1 to 3a added
+> of every session. Status: **M0 implemented** (record → codegen → replay). M1 slices 1 to 3 added
 > guardrails in record and run mode (§2.3), flow files with approval (§2.1, §2.2), and a guarded,
-> classified run path (§2.5). The rest of this document is designed but not yet built (reset, HTML
-> report, explore, healing, sync, API, web).
+> classified run path with reset, a report and retention (§2.5). The rest of this document is
+> designed but not yet built (explore, healing, sync, API, web).
 
 ## 1. Overview
 
@@ -107,7 +107,7 @@ Each tool returns structured JSON plus a short `next_step` hint. Each descriptio
 | ---------------------- | ------------------------------------------ | ----------------------------------- | -------------------------------------------------------------------- |
 | `refraction_init`      | Set up the project                         | `base_url?`, `add_agent_rule: bool` | Detected framework, files created, next steps                        |
 | `refraction_check_env` | Check the dev server and personas          | `persona?`                          | Reachable yes/no, login result per persona, guardrail config summary |
-| `refraction_reset`     | Run the user-defined reset or seed command | `persona?`                          | Exit status and output                                               |
+| `refraction_reset`     | Run the project's `reset_command` now (it also runs before every run and recording) | none: the command comes from the config only | Command, exit status and the end of its output |
 
 **Exploration**
 
@@ -143,7 +143,7 @@ Each tool returns structured JSON plus a short `next_step` hint. Each descriptio
 | `refraction_run`     | Run active flows                           | `flow_ids?` (default all active), `persona?`, `retries` (default 1) | Run id, per-flow result with classification, failure details, report path |
 | `refraction_run_get` | Details of a past local run                | `run_id`                                                            | Full result plus evidence paths                                           |
 | `refraction_heal`    | Propose a locator fix for `outdated` flows | `run_id`, `flow_id`                                                 | Proposed diff; applied only after confirmation                            |
-| `refraction_report`  | Open or return the local HTML report       | `run_id?`                                                           | File path                                                                 |
+| `refraction_report`  | The local HTML report of a run (latest by default); never opens a browser | `run_id?`                                                           | File path and `file://` link                                              |
 | `refraction_sync`    | Upload a run to the portal (opt-in)        | `run_id`, `include_evidence: bool`                                  | Portal URL                                                                |
 
 **MCP prompts:** `refraction/setup` (guided setup), `refraction/propose-flows` (turn explore output
@@ -292,7 +292,10 @@ An expectation is checked when it's recorded (polling up to the timeout) and onl
   reuses that storage state through `test.use({ storageState })`. Credentials are read at run time
   through a generated `secret('REFRACTION_<PERSONA>_<FIELD>')` helper. The config loads
   `.env.refraction` if it exists. If a login fails, Playwright skips the flows and they are `env`.
-- Optional `reset_command` before the run (planned, plan 3b).
+- **Reset (ADR-0027):** the optional `reset_command` runs once per run (after the pre-flight, before
+  Playwright; a failure stops the run and every flow is `env`), before recording a normal flow, on
+  demand through `refraction_reset`, and from the support file before every retry and every
+  repetition after the first. Config only, never tool input; 2 minute timeout; last 8 KB of output.
 - Workers: 1 (shared test user state). Retries: `run.retries`, default 1 (flaky detection). Timeouts:
   actions 10 seconds, expectations 5 seconds, navigation 30 seconds; `REFRACTION_TIMEOUT_MS` shortens
   the first two.
@@ -300,7 +303,12 @@ An expectation is checked when it's recorded (polling up to the timeout) and onl
   `playwright.json`, `evidence/<flow>.attempt<N>.json` (steps with screenshots, guardrail decisions per
   step, console and page errors, failed requests, responses of 500 or more),
   `evidence/<flow>/<step>.attempt<N>.jpg`, and Playwright's `results/` with a trace for failures.
-  No video. `refraction_run_get` reads a stored run. (Keeping the last 20 runs is planned, plan 3b.)
+  No video. `refraction_run_get` reads a stored run.
+- **Report (ADR-0027):** every run writes `report.html` into its folder: one static file, no script,
+  no network, all text escaped, with screenshots embedded for flows that did not pass (8 MB cap).
+  `refraction_report` returns its path.
+- **Retention:** the newest `run.keep_runs` runs are kept (default 20); only run-id folders that
+  contain a `run.json` are ever deleted.
 
 **Classification (deterministic rules, ADR-0026).** `classifyTest` in `packages/core` is a pure
 function over Playwright's result and the evidence. Rules apply in this order:
@@ -406,12 +414,14 @@ explore:
   max_pages: 30
   max_depth: 4
   max_seconds: 300
+reset_command: npm run db:seed:test # optional: puts the app's data back; config only
 run:
   retries: 1 # 0 to 3; a flow that fails then passes is `flaky`
+  keep_runs: 20 # runs kept in .refraction/runs/
 ```
 
 Planned keys, not accepted by the schema until the slice that implements them: `dev_server`
-(`command`, `ready_path`), `reset_command`, `portal` (`enabled`, `upload_evidence`).
+(`command`, `ready_path`), `portal` (`enabled`, `upload_evidence`).
 
 **Flow (`flows/*.yaml`)**
 
@@ -567,3 +577,4 @@ refraction/
 | 2026-11-24 | §2.3 guardrails as built in record mode (network rules for unknown hosts, keyword scope, dialogs, destructive-app tests); §3.1 config reflects the strict schema and drops the stale persona keys | plan 00002, ADR-0020 |
 | 2026-11-25 | §2.1 lifecycle with approval hash and the stale rule; §2.2 flow tools; §2.3 approved risky steps and dialogs; §3.1 flow file without `spec`, with the `approval` block and what a recording keeps | plan 00003, ADR-0021 … ADR-0023 |
 | 2026-11-25 | §2.3 run mode; §2.5 generated support file, regeneration, evidence, run folder and the classification rules (with `unknown`); §3.1 file tree and `run` config | plan 00004, ADR-0024 … ADR-0026 |
+| 2026-11-25 | §2.2 `refraction_reset` and `refraction_report` as built; §2.5 reset, report and retention; §3.1 `reset_command` and `run.keep_runs` | plan 00005, ADR-0027 |

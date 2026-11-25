@@ -88,7 +88,7 @@ export async function regenerateProject(projectDir: string): Promise<Regenerated
       retries: config.run.retries,
     }),
   );
-  await write(out.support, generateSupportFile(guardrails));
+  await write(out.support, generateSupportFile(guardrails, { resetCommand: config.reset_command }));
   return out;
 }
 

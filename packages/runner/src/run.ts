@@ -4,10 +4,11 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { PATHS } from '@refraction/codegen';
-import type { Evidence } from '@refraction/core';
+import type { Evidence, ResetResult } from '@refraction/core';
 import { readEvidence } from './evidence';
 import { preflight as checkApp, type PreflightResult } from './preflight';
 import { type JsonReport, parseReport, type RawAttempt, type RawTest } from './report';
+import { describeResetFailure, runReset } from './reset';
 
 export const RUNS_DIR = '.refraction/runs';
 
@@ -30,6 +31,8 @@ export interface RunOptions {
   /** Run every flow this many times (Playwright --repeat-each). */
   repeatEach?: number;
   runId?: string;
+  /** The project's `reset_command`: run once after the pre-flight, before Playwright. */
+  resetCommand?: string;
   /** Extra env for the test process (e.g. persona secrets). */
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
@@ -52,6 +55,10 @@ export interface RunOutcome {
   startedAt: string;
   durationMs: number;
   preflight: PreflightResult;
+  /** The reset command's result, when the project has one. */
+  reset?: ResetResult;
+  /** Set when the reset failed: nothing was run. */
+  resetError?: string;
   /** Playwright's exit code, or null if it was not run or was killed. */
   exitCode: number | null;
   tests: TestOutcome[];
@@ -98,6 +105,15 @@ export async function runFlows(opts: RunOptions): Promise<RunOutcome> {
   // No point starting a browser, and waiting out every timeout, when the app is down.
   const check = opts.skipPreflight ? { ok: true } : await checkApp(opts.baseUrl);
   if (!check.ok) return outcome({ preflight: check });
+
+  // Put the app's data back to a known state. If that fails nothing is run: it is not a test result.
+  let reset: ResetResult | undefined;
+  if (opts.resetCommand) {
+    reset = await runReset(opts.resetCommand, { cwd: opts.projectDir });
+    if (!reset.ok) {
+      return outcome({ reset, resetError: describeResetFailure(opts.resetCommand, reset) });
+    }
+  }
 
   const cli = resolvePlaywrightCli(opts.projectDir);
   const reportFile = join(runDir, 'playwright.json');
@@ -148,5 +164,5 @@ export async function runFlows(opts: RunOptions): Promise<RunOutcome> {
     }
     tests.push({ ...t, attempts });
   }
-  return outcome({ exitCode: code, tests, globalErrors: parsed.globalErrors, stderr });
+  return outcome({ exitCode: code, tests, globalErrors: parsed.globalErrors, stderr, reset });
 }
