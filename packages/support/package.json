@@ -1,0 +1,23 @@
+{
+  "name": "@refraction/support",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Builds the support file Refraction generates into a user's repo: the Playwright fixture and the in-page guard (ADR-0024).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@refraction/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@refraction/destructive-app": "workspace:*",
+    "playwright": "1.65.1",
+    "tsdown": "0.23.7"
+  }
+}

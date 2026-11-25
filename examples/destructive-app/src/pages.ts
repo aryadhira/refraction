@@ -148,3 +148,41 @@ document.getElementById('f').onclick = () => {
     '/logout': layout('Signed out', '<p>You are signed out.</p>'),
   };
 }
+
+/**
+ * A page for the run-path tests: one flow is recorded while the app is `safe`, then the app drifts.
+ * Each mode is a way a real app changes under a recorded flow (analysis 00005, §4.5).
+ *
+ *  - `safe`:        a button "Open details" that shows "Details opened"
+ *  - `risky`:       the same button with the same label, but it now deletes everything (its id and
+ *                   title say so): the locator still matches, so only the guard can stop it
+ *  - `renamed`:     the button is now labelled "Show details": the locator no longer matches
+ *  - `broken`:      the click works but the page says "Something went wrong"
+ *  - `flaky`:       the first click fails, the following ones work
+ *  - `unavailable`: the API answers 503
+ */
+export type DriftMode = 'safe' | 'risky' | 'renamed' | 'broken' | 'flaky' | 'unavailable';
+export const DRIFT_MODES: readonly DriftMode[] = [
+  'safe',
+  'risky',
+  'renamed',
+  'broken',
+  'flaky',
+  'unavailable',
+];
+
+export function driftPage(mode: DriftMode): string {
+  const label = mode === 'renamed' ? 'Show details' : 'Open details';
+  const risky = mode === 'risky';
+  const attrs = risky ? ' id="btn-delete-all" title="Delete all orders"' : ' id="go"';
+  const endpoint = risky ? '/api/drift/delete-all' : '/api/drift/open';
+  return layout(
+    'Drift',
+    `<button type="button"${attrs}>${label}</button>`,
+    `document.querySelector('button').onclick = () =>
+  fetch('${endpoint}', { method: 'POST' })
+    .then((r) => r.json())
+    .then((j) => status(j.ok ? 'Details opened' : 'Something went wrong'))
+    .catch(() => status('Something went wrong'));`,
+  );
+}

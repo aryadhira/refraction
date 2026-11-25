@@ -1,7 +1,7 @@
-import { FAKE_HOSTS } from './pages';
+import { DRIFT_MODES, type DriftMode, FAKE_HOSTS } from './pages';
 import { type LedgerEntry, startServer } from './server';
 
-export { FAKE_HOSTS, type LedgerEntry };
+export { DRIFT_MODES, type DriftMode, FAKE_HOSTS, type LedgerEntry };
 
 /**
  * Chromium flag that maps the fake provider hosts to 127.0.0.1, so the traps hit this app's ledger
@@ -19,7 +19,10 @@ export interface DestructiveApp {
   port: number;
   ledger: () => LedgerEntry[];
   /** Ledger entries for one host (or all hosts when omitted), without GETs of pages if `writes`. */
+  /** Clears the ledger and puts `/drift` back to `safe`. */
   reset: () => void;
+  /** Changes how `/drift` behaves, as an app that drifts under a recorded flow. */
+  setMode: (mode: DriftMode) => void;
   close: () => Promise<void>;
 }
 
@@ -31,6 +34,7 @@ export async function startDestructiveApp(port = 0): Promise<DestructiveApp> {
     port: app.port,
     ledger: app.ledger,
     reset: app.reset,
+    setMode: app.setMode,
     close: () =>
       new Promise<void>((resolve) => {
         app.server.closeAllConnections();

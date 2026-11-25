@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@refraction/codegen": "workspace:*"
+    "@refraction/codegen": "workspace:*",
+    "@refraction/core": "workspace:*"
   }
 }

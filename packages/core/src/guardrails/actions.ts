@@ -112,7 +112,11 @@ const FIELD_INPUT_TYPES = new Set([
   'file',
 ]);
 
-const describe = (el: ElementDescriptor) =>
+/**
+ * How an element is named in decisions and in approvals: `button "Delete order 7"`. A risky action
+ * the user approved is remembered by this text, so record mode and run mode must agree on it.
+ */
+export const describeTarget = (el: ElementDescriptor): string =>
   `${el.role ?? el.tag}${el.text ? ` "${el.text.slice(0, 60)}"` : el.ariaLabel ? ` "${el.ariaLabel}"` : ''}`;
 
 /**
@@ -128,7 +132,7 @@ const describe = (el: ElementDescriptor) =>
  * and `skipped` in explore mode (never performed).
  */
 export function assessAction(el: ElementDescriptor, ctx: ActionContext, g: Guardrails): Decision {
-  const target = describe(el);
+  const target = describeTarget(el);
   const reasons: string[] = [];
 
   const isLink = el.tag === 'a' && !!el.href && el.role !== 'button';

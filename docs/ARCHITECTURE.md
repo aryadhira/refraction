@@ -1,9 +1,10 @@
 # Refraction — Architecture
 
 > Source of truth for components, data flow, formats, data model and tech stack. Read at the start
-> of every session. Status: **M0 implemented** (record → codegen → replay, 7 MCP tools). M1 slices 1 and 2 added record-mode guardrails (§2.3) and flow files with
-> approval (§2.1, §2.2). The rest of this document is designed but not yet built (explore, classifier,
-> report, sync, API, web).
+> of every session. Status: **M0 implemented** (record → codegen → replay). M1 slices 1 to 3a added
+> guardrails in record and run mode (§2.3), flow files with approval (§2.1, §2.2), and a guarded,
+> classified run path (§2.5). The rest of this document is designed but not yet built (reset, HTML
+> report, explore, healing, sync, API, web).
 
 ## 1. Overview
 
@@ -167,8 +168,8 @@ plus code into good flows: critical paths first, expected outcomes from code, pl
 
 Applies to everything in Refraction's own browser. Enforced in code; the agent cannot override it,
 only the user via config (ADR-0009, scope in ADR-0020). **Status:** layers 1 to 4 are enforced in
-record mode (`Session`). Run mode (generated fixture) and explore mode are planned for later M1
-slices; until then `refraction_run` executes plain Playwright and `refraction_explore` doesn't exist.
+record mode (`Session`) and in run mode (the generated support file, §2.5). Explore mode is planned
+for a later M1 slice; `refraction_explore` doesn't exist yet.
 The engine itself is pure (`packages/core/src/guardrails/`): it decides, the session enforces.
 
 **Layer 1: host allowlist.** Allowed by default: `localhost`, `127.0.0.1`, `::1`, `*.localhost`,
@@ -212,7 +213,7 @@ through an aria snapshot, which would invalidate the agent's refs (ADR-0019). Th
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Explore | Never performed; recorded as "risky element found, skipped". Also skips logout links and risky GET paths. (planned)                  |
 | Record  | Refused (`needs_approval`) unless the user approved that step in the flow's approval (ADR-0021). An approved step allows risky actions on **one element**, the requests it causes, and its first dialog; layers 1 and 2 are never lifted. Every such action is listed in the recording and in `refraction_record_finish`. |
-| Run     | Allowed only for steps approved during recording; anything else is blocked and the run is marked `guardrail_blocked`. (planned)     |
+| Run     | Enforced by the generated support file (§2.5, ADR-0025): the in-page guard stops a risky action unless its target is in `approvedRisky`; the network rules apply as in record mode. A stopped step makes the flow `guardrail_blocked`. |
 
 **Layer 4: limits.** Dialogs (`confirm`, `alert`, `prompt`) are dismissed and reported, with one
 exception: the first dialog opened by a risky action the user approved is accepted, recorded as a
@@ -226,7 +227,8 @@ workaround and to tell the user. Tool results include any blocked or dismissed d
 (`guardrail`), and `refraction_record_finish` returns a summary.
 
 **Audit:** every session keeps a decision log (allowed actions, blocked requests and navigations,
-dismissed dialogs, a count of allowed requests). Writing it into run evidence is planned (run path).
+dismissed dialogs, a count of allowed requests). In a run, the fixture writes the decisions, with the
+step they happened in, into the per-attempt evidence file (§2.5).
 
 **Testing:** `examples/destructive-app` has traps for each layer and a server-side ledger of every
 request that reaches it. Chromium maps its fake provider hosts to 127.0.0.1, so a miss shows in the
@@ -274,27 +276,47 @@ An expectation is checked when it's recorded (polling up to the timeout) and onl
   from any existing Playwright setup the user has). The CLI is resolved from the **user's project**
   `@playwright/test`, so the runner and the specs use the same instance. It always runs with the
   project root as cwd. Results come from the JSON reporter.
+- **Before every run** (ADR-0024) the specs, login setups, support file and config are regenerated
+  from the recordings, the flow approvals and `config.yaml`, so older specs move to the current shape
+  and a withdrawn risky approval takes effect. Hand edits of generated files are overwritten. A
+  pre-flight request to `base_url` (3 seconds) comes next: if it fails, nothing is run and every flow
+  is `env`.
+- **The support file** `tests/refraction/_refraction.ts` is the only thing specs import besides
+  Playwright. It exports `test` and `expect` (a Playwright `test` extended with an automatic fixture),
+  and the fixtures `step` and `acceptNextDialog`, and the option `approvedRisky`. The fixture applies
+  the run-mode guard (§2.3, ADR-0025), takes a JPEG screenshot after every step, and writes evidence
+  per attempt. The project's guardrails are baked into it.
 - **Persona login (ADR-0018):** each persona's recorded login flow `_login.<persona>` is generated as
   `tests/refraction/_login.<persona>.setup.ts` in a `setup` project. The setup saves
   `.refraction/.auth/<persona>.json` (gitignored), and the `flows` project depends on `setup` and
   reuses that storage state through `test.use({ storageState })`. Credentials are read at run time
   through a generated `secret('REFRACTION_<PERSONA>_<FIELD>')` helper. The config loads
-  `.env.refraction` if it exists.
-- Optional `reset_command` before the run.
-- Workers: 1 by default (shared test user state). Retries: 1 by default (flaky detection).
-- Evidence: a screenshot per step, plus a trace and video for failures, console errors, failed or
-  blocked requests. Stored under `.refraction/runs/<run_id>/`.
+  `.env.refraction` if it exists. If a login fails, Playwright skips the flows and they are `env`.
+- Optional `reset_command` before the run (planned, plan 3b).
+- Workers: 1 (shared test user state). Retries: `run.retries`, default 1 (flaky detection). Timeouts:
+  actions 10 seconds, expectations 5 seconds, navigation 30 seconds; `REFRACTION_TIMEOUT_MS` shortens
+  the first two.
+- **Evidence** under `.refraction/runs/<run id>/` (gitignored): `run.json` (the classified result),
+  `playwright.json`, `evidence/<flow>.attempt<N>.json` (steps with screenshots, guardrail decisions per
+  step, console and page errors, failed requests, responses of 500 or more),
+  `evidence/<flow>/<step>.attempt<N>.jpg`, and Playwright's `results/` with a trace for failures.
+  No video. `refraction_run_get` reads a stored run. (Keeping the last 20 runs is planned, plan 3b.)
 
-**Classification (deterministic rules)**
+**Classification (deterministic rules, ADR-0026).** `classifyTest` in `packages/core` is a pure
+function over Playwright's result and the evidence. Rules apply in this order:
 
-| Class               | Rule                                                                                  | Meaning                         | Agent action                                  |
-| ------------------- | ------------------------------------------------------------------------------------- | ------------------------------- | --------------------------------------------- |
-| `passed`            | All steps passed                                                                      | ✅                              | None                                          |
-| `bug`               | Element found and action succeeded, but an expectation failed                         | App no longer behaves as agreed | Fix the app, re-run                           |
-| `outdated`          | Locator not found or ambiguous, and the page loaded fine                              | UI changed; test needs updating | Propose a heal                                |
-| `env`               | Dev server unreachable, persona login failed, 5xx on navigation, reset command failed | Not a test result               | Report to the user                            |
-| `flaky`             | Failed, then passed on retry                                                          | Unstable; won't block           | Flag; track flake rate                        |
-| `guardrail_blocked` | A guardrail blocked a step                                                            | A safety rule stopped it        | Ask the user to approve it or change the flow |
+| Class               | Rule                                                                                                                                                                | Meaning                         | Agent action                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------------- |
+| `guardrail_blocked` | A guardrail blocked or needed approval for something in the failing step                                                                                            | A safety rule stopped it        | Ask the user: approve the step as risky and record again, or fix the app     |
+| `env`               | Pre-flight failed; login failed or skipped the flow (including a login whose expectation fails); missing secret; connection error; 500 or more in the failing step | Not a test result               | Tell the user; change nothing                                                |
+| `flaky`             | Failed, then passed on retry                                                                                                                                        | Unstable; won't block           | Flag it to the user                                                          |
+| `outdated`          | The failing step is an **action** and its locator was not found or is ambiguous                                                                                     | UI changed; the flow is `stale` | Record the flow again (approval still applies); healing comes in M2          |
+| `bug`               | An **expectation** failed (value differs, or its element is missing), or an action found its element but could not use it                                           | App no longer behaves as agreed | Fix the app, re-run; never edit expectations without asking                 |
+| `unknown`           | Nothing matched, or Playwright reported no result                                                                                                                   | Refraction can't tell           | Read the reason, tell the user, don't guess                                  |
+| `passed`            | All steps passed                                                                                                                                                    | OK                              | None                                                                         |
+
+The rules read Playwright's error wording; tests use real messages. With `repeat_each`, the first
+repetition that did not pass represents the flow. `outdated` flows are marked `stale`.
 
 **Healing:** only for `outdated`. Re-snapshot, propose a new locator by matching role, name and
 context, and show it as a diff that is applied only after user confirmation. **Expectations are never
@@ -351,9 +373,10 @@ repo/
 │   ├── recordings/*.json      # committed: recorded steps; specs are generated from these
 │   ├── fixtures/              # committed: upload files, test data
 │   ├── .auth/                 # gitignored: storage states
-│   └── runs/                  # gitignored: local results, evidence, reports
+│   └── runs/<run id>/         # gitignored: run.json, playwright.json, evidence/, results/
 ├── tests/refraction/
 │   ├── playwright.config.ts   # generated, committed
+│   ├── _refraction.ts         # generated, committed: support file (fixture, guards, guardrails)
 │   ├── _login.<persona>.setup.ts  # generated login setup per persona, committed
 │   └── *.spec.ts              # generated, committed
 └── .env.refraction            # gitignored: persona credentials
@@ -383,6 +406,8 @@ explore:
   max_pages: 30
   max_depth: 4
   max_seconds: 300
+run:
+  retries: 1 # 0 to 3; a flow that fails then passes is `flaky`
 ```
 
 Planned keys, not accepted by the schema until the slice that implements them: `dev_server`
@@ -541,3 +566,4 @@ refraction/
 | 2026-11-24 | Status line: M0 implemented, the rest still designed | plan 00001, changelog 00003 |
 | 2026-11-24 | §2.3 guardrails as built in record mode (network rules for unknown hosts, keyword scope, dialogs, destructive-app tests); §3.1 config reflects the strict schema and drops the stale persona keys | plan 00002, ADR-0020 |
 | 2026-11-25 | §2.1 lifecycle with approval hash and the stale rule; §2.2 flow tools; §2.3 approved risky steps and dialogs; §3.1 flow file without `spec`, with the `approval` block and what a recording keeps | plan 00003, ADR-0021 … ADR-0023 |
+| 2026-11-25 | §2.3 run mode; §2.5 generated support file, regeneration, evidence, run folder and the classification rules (with `unknown`); §3.1 file tree and `run` config | plan 00004, ADR-0024 … ADR-0026 |

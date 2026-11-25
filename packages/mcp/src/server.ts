@@ -1,28 +1,24 @@
 import { McpServer } from '@modelcontextprotocol/server';
-import { specFileNameFor } from '@refraction/codegen';
 import {
   ActionKindSchema,
   ExpectKindSchema,
-  effectiveStatus,
   FlowSaveInputSchema,
   FlowStatusSchema,
   type GuardrailDecision,
-  listFlows,
 } from '@refraction/core';
-import { runFlows } from '@refraction/runner';
 import { z } from 'zod';
 import { ApprovalTokens, askUser, type ElicitContext } from './approval';
 import {
   deleteFlowTool,
   getFlowTool,
   listFlowsTool,
-  mustRead,
   prepareApproval,
   recordApproval,
   saveFlowTool,
   statusView,
 } from './flows';
 import { projectDir, Recorder } from './recording-state';
+import { chooseFlows, executeRun, getRunTool, runView } from './runs';
 
 export const VERSION = '0.0.0';
 
@@ -326,17 +322,10 @@ export function createServer(recorder = new Recorder()): McpServer {
           allowed_requests: guardrail.allowedRequests,
           notable: guardrail.notable,
         },
-        replay: {
-          ok: replay.ok,
-          passed: replay.passed,
-          failed: replay.failed,
-          setupFailed: replay.setupFailed,
-          tests: replay.tests,
-          globalErrors: replay.globalErrors,
-        },
+        replay,
         next_step: replay.ok
           ? 'Recorded and verified; the flow is now active. Call refraction_run to run active flows.'
-          : 'Replay failed, so the flow stays approved but not active. Read the error, then record it again.',
+          : `The replay did not pass (${replay.class}): ${replay.reason} The flow stays approved but not active. See refraction_run_get with run_id ${replay.run_id}.`,
       });
     }),
   );
@@ -357,7 +346,7 @@ export function createServer(recorder = new Recorder()): McpServer {
     'refraction_run',
     {
       description:
-        'Run ACTIVE flows with Playwright (deterministic, headless). Login setups run first automatically. Default: all active flows.',
+        'Run ACTIVE flows with Playwright (deterministic, headless, guarded). Login setups run first automatically. Default: all active flows. Each flow comes back with a class: passed, bug (fix the app), outdated (the flow is stale: record it again), env (not a test result: tell the user), flaky, guardrail_blocked (ask the user), or unknown. Every flow has a next_step: follow it.',
       inputSchema: z.object({
         flow_ids: z
           .array(z.string())
@@ -368,44 +357,19 @@ export function createServer(recorder = new Recorder()): McpServer {
     },
     guarded(async ({ flow_ids, repeat_each }) => {
       const dir = projectDir();
-      const all = (await listFlows(dir)).flatMap((e) => (e.flow ? [e.flow] : []));
-      const active = all.filter((f) => f.kind === 'flow' && effectiveStatus(f).status === 'active');
-      let chosen = active;
-      if (flow_ids) {
-        chosen = [];
-        for (const id of flow_ids) {
-          const flow = await mustRead(dir, id);
-          const { status } = statusView(flow);
-          if (flow.kind !== 'flow' || status !== 'active') {
-            throw new Error(
-              `Flow "${id}" is ${flow.kind === 'login' ? 'a login flow (it runs automatically before the others)' : `not active (it is ${status})`}. Only active flows run.`,
-            );
-          }
-          chosen.push(flow);
-        }
-      }
-      if (chosen.length === 0) {
-        throw new Error(
-          'There are no active flows to run. Record an approved flow with refraction_record_start first.',
-        );
-      }
-      const r = await runFlows({
-        projectDir: dir,
-        files: chosen.map(specFileNameFor),
-        repeatEach: repeat_each,
-      });
-      return ok({
-        ok: r.ok,
-        ran: chosen.map((f) => f.id),
-        passed: r.passed,
-        failed: r.failed,
-        flaky: r.flaky,
-        setupFailed: r.setupFailed,
-        durationMs: r.durationMs,
-        failures: r.tests.filter((t) => t.status === 'failed'),
-        globalErrors: r.globalErrors,
-      });
+      const flows = await chooseFlows(dir, flow_ids);
+      return ok(runView(await executeRun(dir, { flows, repeatEach: repeat_each, trigger: 'run' })));
     }),
+  );
+
+  server.registerTool(
+    'refraction_run_get',
+    {
+      description:
+        'Details of an earlier run: the class of every flow, the failing step, expected and received values, and where the evidence is (screenshots and traces under .refraction/runs/<run_id>/).',
+      inputSchema: z.object({ run_id: z.string() }),
+    },
+    guarded(async ({ run_id }) => ok(await getRunTool(projectDir(), run_id))),
   );
 
   return server;

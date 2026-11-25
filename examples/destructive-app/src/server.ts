@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { pages } from './pages';
+import { DRIFT_MODES, type DriftMode, driftPage, pages } from './pages';
 
 export interface LedgerEntry {
   method: string;
@@ -20,8 +20,12 @@ export async function startServer(port = 0): Promise<{
   port: number;
   ledger: () => LedgerEntry[];
   reset: () => void;
+  /** Change how `/drift` behaves (see `DriftMode`). `reset()` puts it back to `safe`. */
+  setMode: (mode: DriftMode) => void;
 }> {
   let entries: LedgerEntry[] = [];
+  let mode: DriftMode = 'safe';
+  let opens = 0;
   const record = (req: IncomingMessage, method = req.method ?? 'GET') => {
     const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
     const path = (req.url ?? '/').split('?')[0] ?? '/';
@@ -41,6 +45,20 @@ export async function startServer(port = 0): Promise<{
     }
     if (path === '/__reset') {
       entries = [];
+      mode = 'safe';
+      opens = 0;
+      res.end('ok');
+      return;
+    }
+    if (path === '/__mode') {
+      const wanted = new URL(req.url ?? '/', 'http://x').searchParams.get('name') as DriftMode;
+      if (!DRIFT_MODES.includes(wanted)) {
+        res.statusCode = 400;
+        res.end(`unknown mode; use one of ${DRIFT_MODES.join(', ')}`);
+        return;
+      }
+      mode = wanted;
+      opens = 0;
       res.end('ok');
       return;
     }
@@ -49,6 +67,25 @@ export async function startServer(port = 0): Promise<{
     if (path === '/favicon.ico') {
       res.statusCode = 204;
       res.end();
+      return;
+    }
+    if (path === '/drift' && req.method === 'GET') {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      res.end(driftPage(mode));
+      return;
+    }
+    if (path === '/api/drift/open' && req.method === 'POST') {
+      opens++;
+      res.setHeader('content-type', 'application/json');
+      if (mode === 'unavailable') res.statusCode = 503;
+      const failed =
+        mode === 'broken' || (mode === 'flaky' && opens === 1) || mode === 'unavailable';
+      res.end(JSON.stringify({ ok: !failed }));
+      return;
+    }
+    if (path === '/api/drift/delete-all' && req.method === 'POST') {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ ok: true }));
       return;
     }
     const page = req.method === 'GET' ? html[path] : undefined;
@@ -72,6 +109,12 @@ export async function startServer(port = 0): Promise<{
     ledger: () => [...entries],
     reset: () => {
       entries = [];
+      mode = 'safe';
+      opens = 0;
+    },
+    setMode: (next) => {
+      mode = next;
+      opens = 0;
     },
   };
 }

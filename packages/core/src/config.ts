@@ -36,6 +36,11 @@ export const ExploreConfigSchema = z.strictObject({
   max_seconds: z.number().int().min(10).max(3600).default(300),
 });
 
+/** How runs behave. Retries are what makes a flaky flow visible: failed, then passed. */
+export const RunConfigSchema = z.strictObject({
+  retries: z.number().int().min(0).max(3).default(1),
+});
+
 export const ConfigSchema = z.strictObject({
   version: z.literal(1),
   project: z.string().min(1),
@@ -46,9 +51,11 @@ export const ConfigSchema = z.strictObject({
   browser: BrowserConfigSchema.prefault({}),
   guardrails: GuardrailsConfigSchema.prefault({}),
   explore: ExploreConfigSchema.prefault({}),
+  run: RunConfigSchema.prefault({}),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
 export type BrowserConfig = z.infer<typeof BrowserConfigSchema>;
 export type GuardrailsConfig = z.infer<typeof GuardrailsConfigSchema>;
 export type ExploreConfig = z.infer<typeof ExploreConfigSchema>;
+export type RunConfig = z.infer<typeof RunConfigSchema>;

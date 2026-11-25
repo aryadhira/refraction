@@ -67,3 +67,72 @@ describe('destructive app ledger', () => {
     for (const host of Object.values(FAKE_HOSTS)) expect(arg).toContain(`MAP ${host} 127.0.0.1`);
   });
 });
+
+describe('the /drift page and its modes', () => {
+  let app: DestructiveApp;
+  beforeAll(async () => {
+    app = await startDestructiveApp();
+  });
+  afterAll(() => app.close());
+
+  const page = async () => (await fetch(`${app.url}/drift`)).text();
+  const open = async () => {
+    const res = await fetch(`${app.url}/api/drift/open`, { method: 'POST' });
+    return { status: res.status, body: (await res.json()) as { ok: boolean } };
+  };
+
+  it('is a safe "Open details" button by default', async () => {
+    app.reset();
+    const html = await page();
+    expect(html).toContain('>Open details</button>');
+    expect(html).toContain('/api/drift/open');
+    expect(html).not.toMatch(/delete/i);
+    expect(await open()).toEqual({ status: 200, body: { ok: true } });
+  });
+
+  it('risky: the same label, but the button now deletes everything', async () => {
+    app.reset();
+    app.setMode('risky');
+    const html = await page();
+    expect(html).toContain('>Open details</button>');
+    expect(html).toContain('id="btn-delete-all"');
+    expect(html).toContain('title="Delete all orders"');
+    expect(html).toContain('/api/drift/delete-all');
+  });
+
+  it('renamed: the label changes', async () => {
+    app.reset();
+    app.setMode('renamed');
+    expect(await page()).toContain('>Show details</button>');
+  });
+
+  it('broken: the API says not ok', async () => {
+    app.reset();
+    app.setMode('broken');
+    expect((await open()).body).toEqual({ ok: false });
+  });
+
+  it('flaky: only the first call fails, and a new mode starts counting again', async () => {
+    app.reset();
+    app.setMode('flaky');
+    expect((await open()).body.ok).toBe(false);
+    expect((await open()).body.ok).toBe(true);
+    app.setMode('flaky');
+    expect((await open()).body.ok).toBe(false);
+  });
+
+  it('unavailable: the API answers 503', async () => {
+    app.reset();
+    app.setMode('unavailable');
+    expect((await open()).status).toBe(503);
+  });
+
+  it('the mode can also be set over HTTP, and reset puts it back to safe', async () => {
+    app.reset();
+    expect((await fetch(`${app.url}/__mode?name=renamed`)).status).toBe(200);
+    expect(await page()).toContain('Show details');
+    expect((await fetch(`${app.url}/__mode?name=nonsense`)).status).toBe(400);
+    await fetch(`${app.url}/__reset`, { method: 'POST' });
+    expect(await page()).toContain('Open details');
+  });
+});

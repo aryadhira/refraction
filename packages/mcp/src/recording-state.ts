@@ -1,12 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildRecording, loadProjectEnv, Session } from '@refraction/browser';
-import {
-  authStatePath,
-  specFileNameFor,
-  type WrittenFiles,
-  writeFlowFiles,
-} from '@refraction/codegen';
+import { authStatePath, type WrittenFiles, writeFlowFiles } from '@refraction/codegen';
 import {
   assertBaseUrlAllowed,
   type Config,
@@ -15,6 +10,7 @@ import {
   effectiveStatus,
   type Flow,
   type FlowFile,
+  type FlowRunResult,
   FlowSchema,
   type FlowStatus,
   guardrailWarnings,
@@ -26,7 +22,7 @@ import {
   resolveGuardrails,
   writeFlow,
 } from '@refraction/core';
-import { type RunResult, runFlows } from '@refraction/runner';
+import { executeRun } from './runs';
 
 export const projectDir = () => process.env.REFRACTION_PROJECT_DIR ?? process.cwd();
 
@@ -49,9 +45,21 @@ export interface StartResult {
   warnings: string[];
 }
 
+/** The replay that ends a recording, from the same run machinery as refraction_run. */
+export interface Replay {
+  ok: boolean;
+  run_id: string;
+  class: FlowRunResult['class'];
+  reason: string;
+  failing_step?: FlowRunResult['failing_step'];
+  expected?: string;
+  received?: string;
+  evidence: FlowRunResult['evidence'];
+}
+
 export interface FinishResult {
   files: WrittenFiles;
-  replay: RunResult;
+  replay: Replay;
   guardrail: ReturnType<Session['log']['summary']>;
   /** The flow's status after this recording. */
   flowStatus: FlowStatus;
@@ -148,8 +156,20 @@ export class Recorder {
     await this.abort();
     const dir = projectDir();
     const files = await writeFlowFiles(dir, recording);
-    // Replay once, headless, through Playwright itself (no LLM on the run path).
-    const replay = await runFlows({ projectDir: dir, files: [specFileNameFor(flow)] });
+    // Replay once, headless, through Playwright itself (no LLM on the run path), guarded and
+    // classified like any run. Only a clean pass makes the flow active.
+    const run = await executeRun(dir, { flows: [file], trigger: 'record' });
+    const mine = run.record.flows.find((f) => f.flow_id === file.id);
+    const replay: Replay = {
+      ok: mine?.class === 'passed',
+      run_id: run.record.run_id,
+      class: mine?.class ?? 'unknown',
+      reason: mine?.reason ?? 'The replay produced no result.',
+      ...(mine?.failing_step ? { failing_step: mine.failing_step } : {}),
+      ...(mine?.expected ? { expected: mine.expected } : {}),
+      ...(mine?.received ? { received: mine.received } : {}),
+      evidence: mine?.evidence ?? {},
+    };
 
     // Move the flow forward, unless it was edited while the agent was recording: this recording
     // belongs to the text the user approved, not to a newer one.

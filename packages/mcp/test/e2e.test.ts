@@ -110,6 +110,7 @@ describe('M0 record → codegen → replay through MCP', () => {
       'refraction_record_finish',
       'refraction_record_start',
       'refraction_run',
+      'refraction_run_get',
       'refraction_snapshot',
     ]);
   });
@@ -164,7 +165,7 @@ describe('M0 record → codegen → replay through MCP', () => {
     });
 
     const done = await call('refraction_record_finish');
-    expect(done.data.replay).toMatchObject({ ok: true, setupFailed: 0 });
+    expect(done.data.replay).toMatchObject({ ok: true, class: 'passed' });
   }, 120_000);
 
   it('records "create invoice" and replays it', async () => {
@@ -227,7 +228,7 @@ describe('M0 record → codegen → replay through MCP', () => {
     await call('refraction_expect', { step_id: 's4', kind: 'url', expected: '/invoices' });
 
     const done = await call('refraction_record_finish');
-    expect(done.data.replay).toMatchObject({ ok: true, failed: 0 });
+    expect(done.data.replay).toMatchObject({ ok: true, class: 'passed' });
     // The real flows trip no guardrail: nothing was blocked or needed approval.
     expect(done.data.guardrail).toMatchObject({
       counts: { blocked: 0, needs_approval: 0, skipped: 0, dismissed: 0 },
@@ -294,6 +295,52 @@ describe('M0 record → codegen → replay through MCP', () => {
 
   it('replays the flow 10 out of 10 times', async () => {
     const r = await call('refraction_run', { flow_ids: ['create-invoice'], repeat_each: 10 });
-    expect(r.data).toMatchObject({ ok: true, passed: 10, failed: 0, flaky: 0, setupFailed: 0 });
+    expect(r.data).toMatchObject({ ok: true, summary: { passed: 1, bug: 0, flaky: 0, env: 0 } });
+    const flows = r.data.flows as Record<string, unknown>[];
+    expect(flows).toHaveLength(1);
+    expect(flows[0]).toMatchObject({
+      flow_id: 'create-invoice',
+      class: 'passed',
+      repetitions: { total: 10, not_passed: 0 },
+    });
   }, 300_000);
+
+  it('a wrong password is env, not a bug: the login and the flows after it say so', async () => {
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined),
+    );
+    const wrong = new Client({ name: 'refraction-e2e-wrong-password', version: '0.0.0' });
+    await wrong.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [SERVER],
+        cwd: PROJECT,
+        env: {
+          ...env,
+          ...SECRETS,
+          REFRACTION_ADMIN_PASSWORD: 'not-the-password',
+          REFRACTION_HEADLESS: '1',
+          REFRACTION_PROJECT_DIR: PROJECT,
+          REFRACTION_TIMEOUT_MS: '2000',
+        },
+        stderr: 'pipe',
+      }),
+    );
+    try {
+      const res = await wrong.callTool({
+        name: 'refraction_run',
+        arguments: { flow_ids: ['create-invoice'] },
+      });
+      const data = JSON.parse((res.content as { text: string }[])[0]?.text ?? '{}') as {
+        flows: { flow_id: string; class: string; reason: string }[];
+      };
+      const byId = Object.fromEntries(data.flows.map((f) => [f.flow_id, f]));
+      expect(byId['_login.admin']).toMatchObject({ class: 'env' });
+      expect(byId['_login.admin']?.reason).toMatch(/login did not succeed/);
+      expect(byId['create-invoice']).toMatchObject({ class: 'env' });
+      expect(byId['create-invoice']?.reason).toMatch(/login for persona "admin" failed/);
+    } finally {
+      await wrong.close();
+    }
+  }, 120_000);
 });

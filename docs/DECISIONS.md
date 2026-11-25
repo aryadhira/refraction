@@ -30,6 +30,9 @@
 | ADR-0021 | Approval is a content hash plus how the user confirmed (refines ADR-0008, ADR-0009) | Accepted | 2026-11-25 |
 | ADR-0022 | Flow files are the source of truth; a recording keeps a snapshot and a hash (refines ADR-0005) | Accepted | 2026-11-25 |
 | ADR-0023 | Dialogs are accepted only inside a user-approved risky action (refines ADR-0020) | Accepted | 2026-11-25 |
+| ADR-0024 | The run path goes through a generated support file, regenerated before every run (refines ADR-0005, ADR-0009) | Accepted | 2026-11-25 |
+| ADR-0025 | Run-mode guard: in-page action check by approved target, network check in Node (refines ADR-0020, ADR-0021, ADR-0023) | Accepted | 2026-11-25 |
+| ADR-0026 | Classification rules, evidence and the `unknown` class (refines ARCHITECTURE §2.5) | Accepted | 2026-11-25 |
 
 ## Log
 
@@ -689,6 +692,137 @@ dismissed, including a second dialog from the same action, so recording and repl
 Replay depends on the dialog appearing in the same place. A flow where one action opens several
 confirmation dialogs needs one step per risky action.
 
+### ADR-0024: The run path goes through a generated support file, regenerated before every run (refines ADR-0005, ADR-0009)
+
+- **Date:** 2026-11-25
+- **Status:** Accepted
+- **Source:** plan 00004 (analysis 00005)
+
+**Context**
+Runs were plain `playwright test`, so they had no guardrails, no evidence and no way to tell failure
+kinds apart. Specs live in the user's repo and must not depend on Refraction's packages (ADR-0006:
+local files, nothing published yet). Playwright's JSON report only carries per-step results when the
+spec uses `test.step`.
+
+**Decision**
+1. Refraction generates `tests/refraction/_refraction.ts` next to the specs. It carries a bundled
+   copy of the guardrail engine, a Playwright fixture, the in-page guard script and the project's
+   guardrails (baked in, so a plain `npx playwright test` behaves like a Refraction run). It is built
+   at package build time from the same source as the rest of Refraction (`packages/support`) and the
+   built source is committed, with a test that fails when it is stale. Its imports are only
+   `@playwright/test`, `node:fs` and `node:path`.
+2. Specs import `test` and `expect` from `./_refraction`, wrap each flow step in
+   `step(id, text, body)` (a fixture, so the report knows the steps and each gets a screenshot) and
+   use `acceptNextDialog()` for a dialog the user approved. They otherwise use the normal Playwright
+   API.
+3. Specs, setups, the support file and the config are **regenerated from recordings, flow approvals
+   and the config before every run** and after every recording, and carry a `refraction-gen: N`
+   marker. Hand edits of generated files are overwritten. A removed approval takes effect on the
+   next run.
+4. The run folder `.refraction/runs/<run id>/` holds `run.json` (the classified result),
+   `playwright.json`, per-attempt `evidence/` and Playwright's `results/`. Run ids sort by time.
+5. A pre-flight request to `base_url` precedes every run; if it fails, nothing is run and every flow
+   is `env`. The generated config sets action and navigation timeouts (10 and 30 seconds) and
+   retries from `run.retries` (default 1).
+
+**Alternatives considered**
+
+1. A runtime package the specs import (`@refraction/runtime`): rejected; needs publishing and adds a
+   dependency to the user's repo.
+2. Hand-copying the engine into a runtime file: rejected; two implementations of the rules drift.
+3. Keep specs as plain Playwright and read only the report: rejected; no guardrails at run time and
+   no step-level attribution.
+
+**Consequences**
+Generated files are not user-editable. The support file is a few tens of KB of bundled code in the
+repo. A Playwright upgrade can change the report wording the classifier reads (ADR-0026).
+
+### ADR-0025: Run-mode guard: in-page action check by approved target, network check in Node (refines ADR-0020, ADR-0021, ADR-0023)
+
+- **Date:** 2026-11-25
+- **Status:** Accepted
+- **Source:** plan 00004 (analysis 00005)
+
+**Context**
+ADR-0020 and ADR-0021 define what record mode refuses and what the user may approve, but a replay
+used the stock page. A drifted locator (a "Save" button that became "Delete") could click a risky
+button. Wrapping `page` in a proxy or emitting a guarded call for every action would make specs
+stop looking like Playwright.
+
+**Decision**
+1. **Actions** are judged inside the page, by a capture-phase listener installed in every frame
+   (`click`, `auxclick`, `submit`, Enter in a field) that runs before the app's own handlers. It
+   describes the real target (through the shadow DOM), runs the same `assessAction` as record mode
+   and, for a risky action that is not approved, cancels the event and reports it. A block is a
+   decision, not an exception: the test goes on and the class comes from the decision.
+2. **Approval at run time is by target text** (`button "Delete order 7"`), not by step: the page
+   can't know the step. The allowed targets are the recording's `risky_actions` whose step is still
+   in the flow's current `approved_risky_steps`, listed in the spec as `test.use({ approvedRisky })`.
+   Withdrawing the approval therefore blocks the action on the next run.
+3. **Network** is judged in Node by `context.route` with the record-mode rules (hosts, providers,
+   unknown-host writes, risky HTTP); WebSockets to other hosts are closed; service workers are
+   blocked. Risky HTTP is allowed for 5 seconds after the page reports that an approved target was
+   clicked, never for hosts or providers.
+4. **Dialogs.** The fixture owns the only dialog handler: it dismisses and logs every dialog except
+   the first one after `acceptNextDialog()`, which it accepts (refines ADR-0023: the spec calls
+   `acceptNextDialog()` instead of registering `page.once('dialog')`, which would throw "already
+   handled").
+
+**Alternatives considered**
+
+1. A Proxy over `page` and locators: rejected; fragile against Playwright internals.
+2. Generated guarded calls per action: rejected; specs stop reading like Playwright and keyboard
+   paths need more wrapping.
+3. Network only: rejected; a drifted click would not be checked.
+
+**Consequences**
+- An app that rewrites its document with `document.open()` drops the guard's listeners (tested and
+  documented). Mouse-down handlers that act before the click are not judged. A plain element with
+  more than 80 characters of text is not judged by its text.
+- The 5 second window is a heuristic; a flow that needs longer is a flow to split.
+
+### ADR-0026: Classification rules, evidence and the `unknown` class (refines ARCHITECTURE §2.5)
+
+- **Date:** 2026-11-25
+- **Status:** Accepted
+- **Source:** plan 00004 (analysis 00005)
+
+**Context**
+ARCHITECTURE §2.5 listed six classes and one-line rules. Building the classifier needed exact
+rules, a decision for expectations on missing elements, and a way to avoid guessing.
+
+**Decision**
+A pure function (`classifyTest`, `packages/core`) turns Playwright's result plus the evidence
+into a class, with a plain-language reason, the failing step, and expected and received values.
+In this order:
+1. `guardrail_blocked`: a blocked or approval-needed decision happened in the failing step.
+2. `env`: the pre-flight failed; the login failed or the flow was skipped because of it (a login
+   whose own expectation fails counts: the test user is the user's to prepare, ADR-0007); a missing
+   secret; a connection error; a response of 500 or more in the failing step.
+3. `flaky`: failed, then passed on a retry.
+4. `outdated`: the failing step is an **action** whose locator was not found or is ambiguous.
+5. `bug`: an **expectation** failed, whether the value differs or its element is missing, or an
+   action found its element but could not use it (an overlay).
+6. `unknown`: nothing matched, or Playwright reported no result. A seventh class on purpose:
+   better than a guess that sends the agent the wrong way.
+
+`outdated` flows become `stale` (their approval still applies, ADR-0021). Evidence per attempt:
+steps with a JPEG screenshot each, guardrail decisions with their step, console and page errors,
+failed requests, responses of 500 or more; the trace is kept on failure; no video. With
+`repeat_each`, the first repetition that did not pass represents the flow.
+
+**Alternatives considered**
+
+1. An expectation on a missing element as `outdated`: rejected; everything before it worked, so
+   something broke.
+2. Guess a class for unmatched failures: rejected.
+3. Record video on failure: rejected; the trace holds a replayable recording, video adds size.
+
+**Consequences**
+The rules read Playwright's error wording (`expect(…) failed`, `locator.click:`, `strict mode
+violation`, `waiting for`, `locator resolved to`); tests use real messages and a Playwright upgrade
+that changes them fails a test. Run-time reset, the HTML report and run retention follow in plan 3b.
+
 ## Revision history
 
 | Date       | Change                                                                                  | Ref             |
@@ -699,3 +833,4 @@ confirmation dialogs needs one step per risky action.
 | 2026-11-22 | Added ADR-0019 (role locators preferred over text-based normalize() results) | plan 00001 |
 | 2026-11-24 | Added ADR-0020 (guardrail scope refinements) | plan 00002 |
 | 2026-11-25 | Added ADR-0021 (approval), ADR-0022 (flow files), ADR-0023 (approved dialogs) | plan 00003 |
+| 2026-11-25 | Added ADR-0024 (generated support file), ADR-0025 (run-mode guard), ADR-0026 (classification) | plan 00004 |

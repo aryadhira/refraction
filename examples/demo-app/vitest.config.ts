@@ -4,6 +4,6 @@ import { configDefaults, defineConfig } from 'vitest/config';
 // in .refraction-e2e/ must not be picked up as Vitest tests.
 export default defineConfig({
   test: {
-    exclude: [...configDefaults.exclude, '.refraction-e2e/**', 'tests/refraction/**'],
+    exclude: [...configDefaults.exclude, '.refraction-e2e*/**', 'tests/refraction/**'],
   },
 });

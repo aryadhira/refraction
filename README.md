@@ -14,12 +14,12 @@
 ---
 
 > **Status: early (M1 in progress).** The record → generate → replay loop works and is tested end
-> to end, **recording is guarded** (see [Guardrails](#guardrails)), and flows are files you approve
-> (see [Flows and approval](#flows-and-approval)). Running specs, app
-> exploration, flow files, `init`, failure classification and the web portal are **not built yet**
-> (see the [roadmap](docs/PROJECT_PLAN.md#6-milestones)). Generated specs run as plain Playwright
-> without guardrails for now, so use dev or test environments only. Never point Refraction at a
-> production app.
+> to end. **Recording and running are guarded** (see [Guardrails](#guardrails)), flows are files you
+> approve (see [Flows and approval](#flows-and-approval)), and every run says what kind of failure
+> it found (see [What a run tells you](#what-a-run-tells-you)). App exploration, `init`, a reset
+> hook, the HTML report and the web portal are **not built yet** (see the
+> [roadmap](docs/PROJECT_PLAN.md#6-milestones)). Use dev or test environments only. Never point
+> Refraction at a production app.
 
 ## What it does
 
@@ -94,7 +94,7 @@ pnpm test
 ```
 This builds the MCP server (`packages/mcp/dist/index.mjs`) and runs all tests. The tests include an
 end-to-end check that records two flows on the demo app through the MCP server and replays them
-**10 times**. Expect all tests to pass (211 at the time of writing).
+**10 times**. Expect all tests to pass (about 300 at the time of writing; the end-to-end ones take a few minutes).
 
 ## Try it with Claude Code
 
@@ -226,6 +226,29 @@ Every risky action performed is listed when the recording finishes, so you can c
 Flows that change data can't be replayed over and over yet (a reset hook comes later), so prefer
 flows that clean up after themselves.
 
+## What a run tells you
+
+`refraction_run` runs your active flows and sorts every result into one of these classes, with a
+plain-language reason, the failing step, and where the screenshots and trace are
+(`.refraction/runs/<run id>/`):
+
+| Class | It means | The agent should |
+|---|---|---|
+| `passed` | Every step passed | nothing |
+| `bug` | The app no longer does what the flow expects (it shows expected and received) | fix the app and run again |
+| `outdated` | The UI changed and an element can't be found any more; the flow is now **stale** | record the flow again (your approval still applies) |
+| `env` | Not a test result: the dev server is down, the login failed, the app answered 5xx | tell you; change nothing |
+| `flaky` | Failed, then passed on retry | tell you it is unstable |
+| `guardrail_blocked` | A guardrail stopped an action, for example a button that now looks destructive | ask you |
+| `unknown` | Refraction can't tell | read the reason, don't guess |
+
+Generated files in `tests/refraction/` (the specs, the login setups, `_refraction.ts` and the
+config) are **rewritten before every run** from your recordings, approvals and `config.yaml`: don't
+edit them by hand. `_refraction.ts` applies the guardrails to the replay too, so a drifted button
+can't delete anything, and records the evidence. Flows get one retry by default (`run: { retries: 1 }`
+in the config). Known limit: an app that rewrites its whole page with `document.open()` drops the
+in-page guard.
+
 ## MCP tools
 
 | Tool | What it does |
@@ -241,7 +264,8 @@ flows that clean up after themselves.
 | `refraction_expect` | Checks and records an expectation: `visible`, `hidden`, `text`, `value`, `count`, `url`. |
 | `refraction_record_finish` | Writes the recording and spec, replays it once, headless, and moves the flow to active if it passes. |
 | `refraction_record_abort` | Discards the current recording. |
-| `refraction_run` | Runs the **active** flows with Playwright (`flow_ids`, `repeat_each`). |
+| `refraction_run` | Runs the **active** flows with Playwright (`flow_ids`, `repeat_each`) and classifies each result. |
+| `refraction_run_get` | Reads an earlier run by id: classes, failing steps, evidence paths. |
 
 ## Development
 

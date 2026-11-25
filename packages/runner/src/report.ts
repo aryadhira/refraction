@@ -1,8 +1,18 @@
+import { type AttemptInput, stripAnsi } from '@refraction/core';
+
 /** The subset of Playwright's JSON reporter output that we read. */
+interface JsonStep {
+  title: string;
+  error?: { message?: string };
+}
 interface JsonResult {
-  status: 'passed' | 'failed' | 'timedOut' | 'skipped' | 'interrupted';
+  status: AttemptInput['status'];
+  retry?: number;
+  duration?: number;
   error?: { message?: string };
   errors?: { message?: string }[];
+  steps?: JsonStep[];
+  attachments?: { name: string; path?: string }[];
 }
 interface JsonTest {
   projectName: string;
@@ -25,26 +35,22 @@ export interface JsonReport {
 
 export type TestStatus = 'passed' | 'failed' | 'flaky' | 'skipped';
 
-export interface TestOutcome {
-  title: string;
-  file: string;
-  project: string;
-  status: TestStatus;
-  error?: string;
+/** One attempt of a test: what Playwright saw, before the evidence file is attached. */
+export interface RawAttempt extends AttemptInput {
+  retry: number;
+  durationMs: number;
+  /** Absolute path of Playwright's trace for this attempt, if it kept one. */
+  trace?: string;
 }
 
-export interface RunSummary {
-  ok: boolean;
-  /** Counts for flow tests only (the `flows` project). */
-  passed: number;
-  failed: number;
-  flaky: number;
-  skipped: number;
-  /** Login setup failures (the `setup` project). */
-  setupFailed: number;
-  tests: TestOutcome[];
-  /** Errors outside tests, e.g. a config that fails to load. */
-  globalErrors: string[];
+/** One test as Playwright ran it: a flow in the `flows` project, or a login in `setup`. */
+export interface RawTest {
+  /** The spec file name without its extension: the flow id. */
+  flowId: string;
+  project: string;
+  title: string;
+  status: TestStatus;
+  attempts: RawAttempt[];
 }
 
 const STATUS: Record<JsonTest['status'], TestStatus> = {
@@ -54,8 +60,9 @@ const STATUS: Record<JsonTest['status'], TestStatus> = {
   skipped: 'skipped',
 };
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI colour codes
-const stripAnsi = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
+/** `delete-order.spec.ts` and `_login.admin.setup.ts` give the flow ids `delete-order` and `_login.admin`. */
+export const flowIdFromFile = (file: string): string =>
+  (file.split(/[\\/]/).pop() ?? file).replace(/\.(spec|setup)\.[jt]s$/, '');
 
 function* walk(suites: JsonSuite[] | undefined): Generator<JsonSpec> {
   for (const suite of suites ?? []) {
@@ -64,37 +71,36 @@ function* walk(suites: JsonSuite[] | undefined): Generator<JsonSpec> {
   }
 }
 
-export function summarize(report: JsonReport): RunSummary {
-  const tests: TestOutcome[] = [];
+function attemptOf(r: JsonResult, index: number): RawAttempt {
+  const message = r.error?.message ?? r.errors?.[0]?.message;
+  const trace = r.attachments?.find((a) => a.name === 'trace')?.path;
+  return {
+    retry: r.retry ?? index,
+    durationMs: r.duration ?? 0,
+    status: r.status,
+    ...(message ? { error: stripAnsi(message) } : {}),
+    steps: (r.steps ?? []).map((s) => ({
+      title: s.title,
+      ...(s.error ? { error: stripAnsi(s.error.message ?? 'failed') } : {}),
+    })),
+    ...(trace ? { trace } : {}),
+  };
+}
+
+/** Read Playwright's JSON report into tests with their attempts and steps. */
+export function parseReport(report: JsonReport): { tests: RawTest[]; globalErrors: string[] } {
+  const tests: RawTest[] = [];
   for (const spec of walk(report.suites)) {
     for (const t of spec.tests) {
-      const status = STATUS[t.status];
-      const last = t.results.at(-1);
-      const message = last?.error?.message ?? last?.errors?.[0]?.message;
       tests.push({
-        title: spec.title,
-        file: spec.file,
+        flowId: flowIdFromFile(spec.file),
         project: t.projectName,
-        status,
-        ...(status === 'failed' && message ? { error: stripAnsi(message).slice(0, 2000) } : {}),
+        title: spec.title,
+        status: STATUS[t.status],
+        attempts: t.results.map(attemptOf),
       });
     }
   }
-  const flows = tests.filter((t) => t.project !== 'setup');
-  const count = (s: TestStatus) => flows.filter((t) => t.status === s).length;
-  const setupFailed = tests.filter((t) => t.project === 'setup' && t.status === 'failed').length;
   const globalErrors = (report.errors ?? []).map((e) => stripAnsi(e.message ?? '').slice(0, 2000));
-  const summary = {
-    passed: count('passed'),
-    failed: count('failed'),
-    flaky: count('flaky'),
-    skipped: count('skipped'),
-    setupFailed,
-  };
-  return {
-    ok: summary.failed === 0 && setupFailed === 0 && globalErrors.length === 0 && tests.length > 0,
-    ...summary,
-    tests,
-    globalErrors,
-  };
+  return { tests, globalErrors };
 }

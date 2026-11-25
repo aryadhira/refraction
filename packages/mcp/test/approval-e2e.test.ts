@@ -355,7 +355,9 @@ describe('flows, approval and approved risky steps', () => {
       expect(ledger().join('\n')).not.toMatch(/\/api\/pay|\/admin\/delete-all/);
 
       const spec = await readFile(join(PROJECT, 'tests/refraction/delete-order.spec.ts'), 'utf8');
-      expect(spec).toContain("page.once('dialog', (dialog) => dialog.accept());");
+      expect(spec).toContain('acceptNextDialog();');
+      expect(spec).toContain('approvedRisky: [\'button "Delete order 7"\']');
+      expect(spec).not.toContain("page.once('dialog'");
       const rec = JSON.parse(
         await readFile(join(PROJECT, '.refraction/recordings/delete-order.json'), 'utf8'),
       );
@@ -372,7 +374,8 @@ describe('flows, approval and approved risky steps', () => {
     async () => {
       const t = await connect({});
       const run = await t.call('refraction_run', {});
-      expect(run.data).toMatchObject({ ok: true, ran: ['delete-order'], passed: 1 });
+      expect(run.data).toMatchObject({ ok: true, summary: { passed: 1 } });
+      expect(run.data.flows.map((f: { flow_id: string }) => f.flow_id)).toEqual(['delete-order']);
       // Approved but never recorded: not part of the suite, and refused by name.
       await expect(t.call('refraction_run', { flow_ids: ['chat-flow'] })).rejects.toThrow(
         /not active \(it is approved\)/,
