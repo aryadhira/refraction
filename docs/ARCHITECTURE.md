@@ -1,8 +1,9 @@
 # Refraction — Architecture
 
 > Source of truth for components, data flow, formats, data model and tech stack. Read at the start
-> of every session. Status: **M0 implemented** (record → codegen → replay, 7 MCP tools). M1 slice 1 added record-mode guardrails (§2.3). The rest of this document
-> is designed but not yet built (explore, flow files, classifier, report, sync, API, web).
+> of every session. Status: **M0 implemented** (record → codegen → replay, 7 MCP tools). M1 slices 1 and 2 added record-mode guardrails (§2.3) and flow files with
+> approval (§2.1, §2.2). The rest of this document is designed but not yet built (explore, classifier,
+> report, sync, API, web).
 
 ## 1. Overview
 
@@ -72,16 +73,24 @@ flowchart TB
 ```mermaid
 stateDiagram-v2
   [*] --> draft
-  draft --> approved: user confirms in plain language
+  draft --> approved: user confirms (host prompt or chat)
   approved --> active: agent records it, spec replays green
-  active --> stale: locator fails or user edits the flow
-  stale --> draft
+  active --> stale: a run finds a broken locator (run path, later slice)
+  stale --> active: re-recorded, replay green (the approval still matches)
+  approved --> draft: steps or expectations edited
   active --> draft: steps or expectations edited
+  stale --> draft: steps or expectations edited
 ```
 
-- Only `approved` flows can be recorded; only `active` flows run in the regression suite.
-- Editing steps or expectations sends a flow back to `draft` for re-approval.
-- Steps flagged as risky by the guardrails need explicit per-step approval (§2.3).
+- Only `approved`, `active` and `stale` flows can be recorded, and only while their **approval
+  matches their current content**; only `active` flows run in the regression suite. A replay that
+  fails leaves the flow `approved`, not `active`.
+- Approval stores a hash of the persona, kind, preconditions and steps with expectations (ADR-0021).
+  The status that counts is computed on every read: a flow whose approval doesn't match its content,
+  however it was edited (the agent, the user, an editor), is a `draft` and says why. Renaming it or
+  changing its priority or description needs no new approval.
+- `status` and `approval` are never accepted from tool input; only Refraction writes them.
+- Steps where the user allows a risky action are listed in `approval.approved_risky_steps` (§2.3).
 
 ### 2.2 MCP server (`packages/mcp`)
 
@@ -110,11 +119,11 @@ Each tool returns structured JSON plus a short `next_step` hint. Each descriptio
 
 | Tool                      | Purpose                                   | Key inputs                         | Output                                     |
 | ------------------------- | ----------------------------------------- | ---------------------------------- | ------------------------------------------ |
-| `refraction_flow_save`    | Create or update a flow (schema-checked)  | flow object                        | Flow id, status `draft`, validation errors |
+| `refraction_flow_save`    | Create or update a flow as a draft (schema-checked; status and approval can't be set) | flow object | Flow id, status, whether the content changed |
 | `refraction_flow_list`    | List flows                                | `status?`, `persona?`              | Flows with status                          |
 | `refraction_flow_get`     | Get one flow                              | `flow_id`                          | Full flow                                  |
-| `refraction_flow_approve` | Mark approved **after the user confirms** | `flow_id`, `approved_risky_steps?` | New status                                 |
-| `refraction_flow_delete`  | Delete a flow and its spec                | `flow_id`                          | ok                                         |
+| `refraction_flow_approve` | Ask the **user** to approve (host prompt, or a two-step chat confirmation with a one-time token) | `flow_id`, `approved_risky_steps?`, `confirmation?` | Approved or declined, or the text to show the user |
+| `refraction_flow_delete`  | Delete a flow and the recording and spec generated for it | `flow_id`                  | Files removed                              |
 
 **Recording**
 
@@ -202,11 +211,12 @@ through an aria snapshot, which would invalidate the agent's refs (ADR-0019). Th
 | Mode    | Risky action                                                                                                                        |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Explore | Never performed; recorded as "risky element found, skipped". Also skips logout links and risky GET paths. (planned)                  |
-| Record  | Refused (`needs_approval`) and not performed. Until flow approval exists (planned), nothing can allow it.                           |
+| Record  | Refused (`needs_approval`) unless the user approved that step in the flow's approval (ADR-0021). An approved step allows risky actions on **one element**, the requests it causes, and its first dialog; layers 1 and 2 are never lifted. Every such action is listed in the recording and in `refraction_record_finish`. |
 | Run     | Allowed only for steps approved during recording; anything else is blocked and the run is marked `guardrail_blocked`. (planned)     |
 
-**Layer 4: limits.** Dialogs (`confirm`, `alert`, `prompt`) are dismissed, never accepted, and
-reported. Downloads are not accepted. Explore limits (`explore.max_pages` 30, `max_depth` 4,
+**Layer 4: limits.** Dialogs (`confirm`, `alert`, `prompt`) are dismissed and reported, with one
+exception: the first dialog opened by a risky action the user approved is accepted, recorded as a
+`dialog` entry and replayed with `page.once('dialog', …)` (ADR-0023). Downloads are not accepted. Explore limits (`explore.max_pages` 30, `max_depth` 4,
 `max_seconds` 300) are in the config and used by the explore tool when it exists. Uploads only from
 `.refraction/fixtures/` arrive with the upload action.
 
@@ -406,13 +416,21 @@ steps:
     expect:
       - A success message "Invoice saved" appears
       - The new invoice appears in the list with status "Draft"
-approved_risky_steps: []
 source:
   generated_by: agent
   derived_from: [code:app/invoices/new/page.tsx, explore:/invoices]
-approved_by_user_at: 2026-11-22T10:00:00Z
-spec: tests/refraction/create-invoice.spec.ts
+approval: # written by Refraction only (ADR-0021)
+  content_hash: v1:sha256:9f2c…
+  approved_at: 2026-11-22T10:00:00Z
+  via: elicitation # elicitation | chat
+  # user_said: "yes, go" (chat approvals: the user's own words)
+  approved_risky_steps: [] # steps where the user allows the risky action (§2.3)
 ```
+
+The spec path is derived from the id (`tests/refraction/<id>.spec.ts`, or `<id>.setup.ts` for login
+flows) and is not stored. A recording (`.refraction/recordings/<id>.json`) keeps a snapshot of the
+flow it was made from, its `flow_hash`, the `risky_actions` performed under an approval, and any
+`dialog` the user allowed to be accepted (ADR-0022, ADR-0023).
 
 **Generated spec (shape)**
 
@@ -522,3 +540,4 @@ refraction/
 | 2026-11-22 | M0: locator strategy (normalize + role preference), snapshot settling, recordings dir, persona login setup projects, secret placeholders, tech stack versions and toolchain | plan 00001, ADR-0014 … ADR-0018 |
 | 2026-11-24 | Status line: M0 implemented, the rest still designed | plan 00001, changelog 00003 |
 | 2026-11-24 | §2.3 guardrails as built in record mode (network rules for unknown hosts, keyword scope, dialogs, destructive-app tests); §3.1 config reflects the strict schema and drops the stale persona keys | plan 00002, ADR-0020 |
+| 2026-11-25 | §2.1 lifecycle with approval hash and the stale rule; §2.2 flow tools; §2.3 approved risky steps and dialogs; §3.1 flow file without `spec`, with the `approval` block and what a recording keeps | plan 00003, ADR-0021 … ADR-0023 |

@@ -16,8 +16,13 @@ export const PATHS = {
 
 export const authStatePath = (persona: string) => `${PATHS.authDir}/${persona}.json`;
 
+/** Login flows become Playwright setup files, every other flow a spec. */
+export function specFileNameFor(flow: { id: string; kind: 'flow' | 'login' }): string {
+  return flow.kind === 'login' ? `${flow.id}.setup.ts` : `${flow.id}.spec.ts`;
+}
+
 export function specFileName(rec: Recording): string {
-  return rec.flow.kind === 'login' ? `${rec.flow.id}.setup.ts` : `${rec.flow.id}.spec.ts`;
+  return specFileNameFor(rec.flow);
 }
 
 /** A single-quoted TypeScript string literal. */
@@ -64,8 +69,18 @@ function expectLine(e: RecordedExpect): string {
   }
 }
 
-function entryLine(entry: RecordingEntry, persona: string): string {
-  return entry.type === 'action' ? actionLine(entry, persona) : expectLine(entry);
+/** A dialog message as a one-line comment. */
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 120);
+
+function entryLines(entry: RecordingEntry, persona: string): string[] {
+  if (entry.type === 'dialog') {
+    // The handler must exist before the action that opens the dialog (ADR-0023).
+    return [
+      `// accepts the dialog the user approved: "${oneLine(entry.message)}"`,
+      "page.once('dialog', (dialog) => dialog.accept());",
+    ];
+  }
+  return [entry.type === 'action' ? actionLine(entry, persona) : expectLine(entry)];
 }
 
 /** Generate a deterministic Playwright spec from a recording (ADR-0005, ADR-0017, ADR-0018). */
@@ -83,7 +98,7 @@ export function generateSpec(rec: Recording): string {
       if (body.length) body.push('');
       body.push(`// step:${current} ${stepText.get(current) ?? ''}`.trimEnd());
     }
-    body.push(entryLine(entry, flow.persona));
+    body.push(...entryLines(entry, flow.persona));
   }
   if (isLogin) {
     body.push(

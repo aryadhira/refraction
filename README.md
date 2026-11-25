@@ -14,7 +14,8 @@
 ---
 
 > **Status: early (M1 in progress).** The record → generate → replay loop works and is tested end
-> to end, and **recording is guarded** (see [Guardrails](#guardrails)). Running specs, app
+> to end, **recording is guarded** (see [Guardrails](#guardrails)), and flows are files you approve
+> (see [Flows and approval](#flows-and-approval)). Running specs, app
 > exploration, flow files, `init`, failure classification and the web portal are **not built yet**
 > (see the [roadmap](docs/PROJECT_PLAN.md#6-milestones)). Generated specs run as plain Playwright
 > without guardrails for now, so use dev or test environments only. Never point Refraction at a
@@ -93,7 +94,7 @@ pnpm test
 ```
 This builds the MCP server (`packages/mcp/dist/index.mjs`) and runs all tests. The tests include an
 end-to-end check that records two flows on the demo app through the MCP server and replays them
-**10 times**. Expect all tests to pass (133 at the time of writing).
+**10 times**. Expect all tests to pass (211 at the time of writing).
 
 ## Try it with Claude Code
 
@@ -131,12 +132,15 @@ claude mcp add refraction -- node /path/to/refraction/packages/mcp/dist/index.mj
 
 **4. Ask Claude.** Run `claude` in that folder and try:
 
-> Use Refraction to record the admin login, then record admin creating a draft invoice for Acme
-> Corp (item Consulting, amount 1,000,000), then run it 10 times.
+> Use Refraction to set up the admin login flow and a flow where the admin creates a draft invoice
+> for Acme Corp (item Consulting, amount 1,000,000). Show me each flow and wait for my OK before
+> you record it. Then run the flows.
 
-A Chromium window opens while Claude records. It starts blank and loads the login page once Claude
+Claude saves each flow as a draft and asks **you** to approve it (see
+[Flows and approval](#flows-and-approval)). A Chromium window opens while Claude records. It starts blank and loads the login page once Claude
 navigates. When it's done, look in `examples/demo-project/`:
 
+- `.refraction/flows/*.yaml`: the flows you approved, in plain language
 - `.refraction/recordings/*.json`: what was recorded
 - `tests/refraction/_login.admin.setup.ts`: the generated login setup
 - `tests/refraction/create-invoice.spec.ts`: the generated test
@@ -170,7 +174,8 @@ M0 has no `init` command yet, so set it up by hand:
    ```
    Use dedicated test accounts with no 2FA or CAPTCHA, never your own login.
 4. Register the MCP server from your app's folder (step 3 above), start your dev server, and ask
-   your agent to record the persona's login first, then your flows.
+   your agent to propose the persona's login flow first, then your other flows. You approve each
+   flow before it is recorded.
 
 Other MCP hosts (Cursor, Codex, …) should work with the same command (`node <repo>/packages/mcp/dist/index.mjs`,
 stdio). Only Claude Code has been tested so far.
@@ -187,25 +192,56 @@ While recording, Refraction refuses to do harm, in code, whatever the agent asks
   unknown hosts, `DELETE` requests and writes to destructive paths such as `/checkout`.
 - **Actions:** buttons and forms whose label or action looks risky ("Delete", "Pay", "Send",
   "Hapus", "Bayar", …) are not clicked. The agent gets a `BLOCKED` message and is told to ask you.
-  There is no way to approve a risky step yet; that arrives with flow approval, so a flow that needs
-  such a button can't be recorded for now.
-- **Dialogs and downloads:** `confirm()` dialogs are dismissed, downloads are not accepted.
+  If a flow really needs such a step, you can allow it when you approve the flow (see below).
+- **Dialogs and downloads:** `confirm()` dialogs are dismissed (except the one a risky action you
+  approved opens), downloads are not accepted.
 
 `guardrails` and the rest of the config reject unknown keys, so a typo is an error, not a silently
 disabled safety setting. The repo's `examples/destructive-app` is a deliberately dangerous app with
 a request ledger; the test suite proves nothing forbidden reaches it.
 
-## MCP tools (M0)
+## Flows and approval
+
+A **flow** is a user journey in plain language: who does it, the steps, and what you expect to see.
+It lives in your repo as `.refraction/flows/<id>.yaml`. Your agent proposes flows, but **you** decide
+which ones Refraction records:
+
+1. The agent saves a flow as a **draft** (`refraction_flow_save`) and shows it to you.
+2. You approve it (`refraction_flow_approve`). If your tool supports it, it asks you directly: read
+   the flow, tick the box and accept. Otherwise the agent shows you the flow and relays your reply;
+   your words are stored in the file.
+3. Only an approved flow can be recorded. Once its replay passes, it becomes **active**, and
+   `refraction_run` runs active flows.
+
+**Edits are noticed.** The approval stores a fingerprint of the steps and expectations. If anyone
+changes them, by the agent, by you in an editor or by hand, the flow counts as a draft again until
+you approve it again. Renaming a flow or changing its priority doesn't need a new approval.
+
+**Risky steps.** If a flow has a step that does something risky, such as deleting an order, you
+allow it when you approve: the agent lists that step in `approved_risky_steps`, and the prompt shows
+it marked **RISKY**. Refraction then performs the risky action of that step on **one element** (and
+accepts its confirmation dialog), and nothing else. Hosts, payment and email providers stay blocked.
+Every risky action performed is listed when the recording finishes, so you can check it.
+
+Flows that change data can't be replayed over and over yet (a reset hook comes later), so prefer
+flows that clean up after themselves.
+
+## MCP tools
 
 | Tool | What it does |
 |---|---|
-| `refraction_record_start` | Starts recording a flow (the login flow `_login.<persona>` first). Opens the browser and returns a snapshot. |
+| `refraction_flow_save` | Creates or updates a flow as a draft. Status and approval can't be set here. |
+| `refraction_flow_list` | Lists flows with the status that counts, and why if a flow was edited after approval. |
+| `refraction_flow_get` | One flow: steps, status, approval, whether it has a recording. |
+| `refraction_flow_approve` | Asks **you** to approve a flow (host prompt, or a two-step chat confirmation). |
+| `refraction_flow_delete` | Deletes a flow and the recording and spec generated for it. |
+| `refraction_record_start` | Starts recording an **approved** flow (the login flow `_login.<persona>` first). Opens the browser and returns the steps and a snapshot. |
 | `refraction_snapshot` | Accessibility snapshot of the current page, with element refs (`[ref=e7]`). |
-| `refraction_act` | One action on a ref: `navigate`, `click`, `fill`, `select`, `check`, `uncheck`, `press`. |
+| `refraction_act` | One action on a ref, for a step of the flow: `navigate`, `click`, `fill`, `select`, `check`, `uncheck`, `press`. |
 | `refraction_expect` | Checks and records an expectation: `visible`, `hidden`, `text`, `value`, `count`, `url`. |
-| `refraction_record_finish` | Writes the recording and spec, then replays it once, headless. |
+| `refraction_record_finish` | Writes the recording and spec, replays it once, headless, and moves the flow to active if it passes. |
 | `refraction_record_abort` | Discards the current recording. |
-| `refraction_run` | Runs recorded flows with Playwright (`flow_ids`, `repeat_each`). |
+| `refraction_run` | Runs the **active** flows with Playwright (`flow_ids`, `repeat_each`). |
 
 ## Development
 

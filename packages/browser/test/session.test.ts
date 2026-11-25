@@ -1,4 +1,4 @@
-import { defaultGuardrails } from '@refraction/core';
+import { defaultGuardrails, type RecordedAction } from '@refraction/core';
 import { startDemoApp } from '@refraction/demo-app/start';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildRecording, findRef, Session } from '../src';
@@ -53,16 +53,19 @@ describe('Session against the demo app', () => {
     });
     await session.expect({ step_id: 's3', kind: 'url', expected: '/invoices' });
 
-    const fills = session.entries.filter((e) => e.type === 'action' && e.action === 'fill');
+    const fills = session.entries.filter(
+      (e): e is RecordedAction => e.type === 'action' && e.action === 'fill',
+    );
     expect(fills.map((e) => e.locator)).toEqual([
       "getByRole('textbox', { name: 'Email' })",
       "getByRole('textbox', { name: 'Password' })",
     ]);
-    expect(fills.every((e) => e.type === 'action' && e.secret && e.value === undefined)).toBe(true);
+    expect(fills.every((e) => e.secret && e.value === undefined)).toBe(true);
     expect(JSON.stringify(session.entries)).not.toContain('admin-pass-123');
-    expect(session.entries.every((e) => !e.quality?.fragile)).toBe(true);
+    expect(session.entries.every((e) => e.type === 'dialog' || !e.quality?.fragile)).toBe(true);
 
     const rec = buildRecording({
+      flowHash: 'v1:sha256:test',
       flow: {
         id: '_login.admin',
         name: 'Admin logs in',

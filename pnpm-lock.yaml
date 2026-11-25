@@ -291,6 +291,9 @@ importers:
       '@refraction/demo-app':
         specifier: workspace:*
         version: link:../../examples/demo-app
+      '@refraction/destructive-app':
+        specifier: workspace:*
+        version: link:../../examples/destructive-app
       '@refraction/runner':
         specifier: workspace:*
         version: link:../runner

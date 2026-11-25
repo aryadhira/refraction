@@ -187,6 +187,7 @@ export function assessAction(el: ElementDescriptor, ctx: ActionContext, g: Guard
       outcome: 'allowed',
       target,
       reason: `approved by the user: ${reason}`,
+      approvedRisk: true,
     };
   }
   if (ctx.mode === 'explore') {

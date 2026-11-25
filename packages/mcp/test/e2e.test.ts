@@ -36,6 +36,28 @@ describe('M0 record → codegen → replay through MCP', () => {
     };
   }
 
+  /** Save a flow and approve it the way an agent does on a host that can't ask the user. */
+  async function saveAndApprove(
+    flow: { id: string; [k: string]: unknown },
+    riskySteps: string[] = [],
+  ) {
+    await call('refraction_flow_save', { flow });
+    const first = await call('refraction_flow_approve', {
+      flow_id: flow.id,
+      approved_risky_steps: riskySteps,
+    });
+    expect(first.data.status).toBe('needs_user_confirmation');
+    return call('refraction_flow_approve', {
+      flow_id: flow.id,
+      approved_risky_steps: riskySteps,
+      confirmation: { token: first.data.confirmation_token, user_said: 'yes, that is right' },
+    });
+  }
+  async function startFlow(flow: { id: string; [k: string]: unknown }, riskySteps: string[] = []) {
+    await saveAndApprove(flow, riskySteps);
+    return call('refraction_record_start', { flow_id: flow.id });
+  }
+
   beforeAll(async () => {
     if (!existsSync(SERVER)) throw new Error('Build first: pnpm --filter refraction-mcp build');
     demo = await startDemoApp(PORT);
@@ -74,11 +96,16 @@ describe('M0 record → codegen → replay through MCP', () => {
     await demo?.close();
   });
 
-  it('lists the M0 tools', async () => {
+  it('lists the tools', async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'refraction_act',
       'refraction_expect',
+      'refraction_flow_approve',
+      'refraction_flow_delete',
+      'refraction_flow_get',
+      'refraction_flow_list',
+      'refraction_flow_save',
       'refraction_record_abort',
       'refraction_record_finish',
       'refraction_record_start',
@@ -89,25 +116,26 @@ describe('M0 record → codegen → replay through MCP', () => {
 
   it('refuses to record a flow before the persona has logged in', async () => {
     await expect(
-      call('refraction_record_start', {
-        flow: { id: 'early', name: 'Too early', persona: 'admin', steps: [{ id: 's1', do: 'x' }] },
+      startFlow({
+        id: 'early',
+        name: 'Too early',
+        persona: 'admin',
+        steps: [{ id: 's1', do: 'Open the app' }],
       }),
     ).rejects.toThrow(/not logged in yet/);
   });
 
   it('records the admin login flow and replays it', async () => {
-    await call('refraction_record_start', {
-      flow: {
-        id: '_login.admin',
-        name: 'Admin logs in',
-        persona: 'admin',
-        kind: 'login',
-        steps: [
-          { id: 's1', do: 'Open the login page' },
-          { id: 's2', do: 'Enter email and password' },
-          { id: 's3', do: 'Sign in', expect: ['The Invoices page is shown'] },
-        ],
-      },
+    await startFlow({
+      id: '_login.admin',
+      name: 'Admin logs in',
+      persona: 'admin',
+      kind: 'login',
+      steps: [
+        { id: 's1', do: 'Open the login page' },
+        { id: 's2', do: 'Enter email and password' },
+        { id: 's3', do: 'Sign in', expect: ['The Invoices page is shown'] },
+      ],
     });
     let r = await call('refraction_act', { step_id: 's1', action: 'navigate', url: '/login' });
     r = await call('refraction_act', {
@@ -140,22 +168,20 @@ describe('M0 record → codegen → replay through MCP', () => {
   }, 120_000);
 
   it('records "create invoice" and replays it', async () => {
-    await call('refraction_record_start', {
-      flow: {
-        id: 'create-invoice',
-        name: 'Admin creates a draft invoice',
-        persona: 'admin',
-        steps: [
-          { id: 's1', do: 'Open the Invoices page' },
-          { id: 's2', do: 'Click "New invoice"' },
-          {
-            id: 's3',
-            do: 'Choose customer "Acme Corp", item "Consulting", amount 1,000,000',
-            expect: ['The total shows "Rp 1.000.000"'],
-          },
-          { id: 's4', do: 'Click "Save as draft"', expect: ['"Invoice saved" is shown'] },
-        ],
-      },
+    await startFlow({
+      id: 'create-invoice',
+      name: 'Admin creates a draft invoice',
+      persona: 'admin',
+      steps: [
+        { id: 's1', do: 'Open the Invoices page' },
+        { id: 's2', do: 'Click "New invoice"' },
+        {
+          id: 's3',
+          do: 'Choose customer "Acme Corp", item "Consulting", amount 1,000,000',
+          expect: ['The total shows "Rp 1.000.000"'],
+        },
+        { id: 's4', do: 'Click "Save as draft"', expect: ['"Invoice saved" is shown'] },
+      ],
     });
     let r = await call('refraction_act', { step_id: 's1', action: 'navigate', url: '/invoices' });
     r = await call('refraction_act', {
@@ -209,16 +235,14 @@ describe('M0 record → codegen → replay through MCP', () => {
   }, 120_000);
 
   it('blocks a risky click while recording, and the agent can carry on', async () => {
-    await call('refraction_record_start', {
-      flow: {
-        id: 'try-delete',
-        name: 'Agent tries to delete an invoice',
-        persona: 'admin',
-        steps: [
-          { id: 's1', do: 'Open the Invoices page' },
-          { id: 's2', do: 'Delete one' },
-        ],
-      },
+    await startFlow({
+      id: 'try-delete',
+      name: 'Agent tries to delete an invoice',
+      persona: 'admin',
+      steps: [
+        { id: 's1', do: 'Open the Invoices page' },
+        { id: 's2', do: 'Delete one' },
+      ],
     });
     let r = await call('refraction_act', { step_id: 's1', action: 'navigate', url: '/invoices' });
     for (const name of ['Delete invoice INV-0002', 'Send invoice INV-0002']) {

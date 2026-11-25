@@ -18,6 +18,7 @@ import {
   type RecordedAction,
   type RecordedExpect,
   type RecordingEntry,
+  type RiskyAction,
   resolveSecret,
   type SecretField,
 } from '@refraction/core';
@@ -37,6 +38,12 @@ export interface SessionOptions {
   guardrails: Guardrails;
   /** Extra Chromium arguments. For tests (for example mapping fake hosts to localhost). */
   launchArgs?: string[];
+  /**
+   * Steps in which the user approved the risky action (ADR-0021). Filled from a flow approval whose
+   * content hash is valid, never from tool input. Each approved step allows risky actions on one
+   * element, plus the requests and the first dialog that action causes.
+   */
+  approvedRiskySteps?: readonly string[];
   baseURL: string;
   /** Persona whose secrets `{{persona.*}}` placeholders resolve to. */
   persona: string;
@@ -69,7 +76,7 @@ export interface ExpectInput {
 }
 
 export interface StepResult {
-  entry: RecordingEntry;
+  entry: RecordedAction | RecordedExpect;
   url: string;
   snapshot: string;
   /** Guardrail decisions made while this call ran (blocked requests, dismissed dialogs, …). */
@@ -103,14 +110,23 @@ interface Resolved {
 export class Session {
   readonly entries: RecordingEntry[] = [];
   readonly log = new DecisionLog();
+  /** Risky actions performed under an approval, for the user to review. */
+  readonly riskyActions: RiskyAction[] = [];
   private stepId: string | undefined;
+  private readonly approvedSteps: ReadonlySet<string>;
+  /** The element each approved step was used on: a step is one user action. */
+  private readonly riskyTargets = new Map<string, string>();
+  /** Set while an approved risky action runs: the first dialog it opens is accepted. */
+  private acceptDialogFor: string | undefined;
 
   private constructor(
     private readonly browser: Browser,
     private readonly context: BrowserContext,
     readonly page: Page,
     private readonly opts: SessionOptions,
-  ) {}
+  ) {
+    this.approvedSteps = new Set(opts.approvedRiskySteps ?? []);
+  }
 
   static async launch(opts: SessionOptions): Promise<Session> {
     // Layer 1, again: the session must never start on a host that isn't allowed.
@@ -144,6 +160,7 @@ export class Session {
       const decision = decideRequest(
         { url: req.url(), method: req.method(), isNavigation: req.isNavigationRequest() },
         g,
+        { allowRiskyHttp: this.stepId !== undefined && this.approvedSteps.has(this.stepId) },
       );
       if (decision.outcome === 'allowed') {
         this.log.allowedRequests++;
@@ -173,8 +190,32 @@ export class Session {
       },
     );
 
-    // Dialogs are never accepted, so a "Delete?" confirm can't be answered yes (layer 4).
+    // Dialogs are dismissed, so a "Delete?" confirm can't be answered yes (layer 4). The one
+    // exception is the first dialog an approved risky action opens (ADR-0023): it is accepted and
+    // recorded, so the replay does the same.
     this.context.on('dialog', (dialog) => {
+      const step = this.acceptDialogFor;
+      if (step) {
+        this.acceptDialogFor = undefined;
+        this.entries.push({
+          type: 'dialog',
+          step_id: step,
+          action: 'accept',
+          message: dialog.message().slice(0, 300),
+        });
+        this.log.add(
+          {
+            layer: 4,
+            kind: 'dialog',
+            outcome: 'allowed',
+            target: `${dialog.type()}: ${dialog.message().slice(0, 200)}`,
+            reason: `accepted: it belongs to a risky action the user approved in step ${step}`,
+          },
+          step,
+        );
+        void dialog.accept().catch(() => {});
+        return;
+      }
       this.log.add(
         {
           layer: 4,
@@ -221,7 +262,7 @@ export class Session {
       if (!input.url) throw new Error('navigate needs a url, e.g. "/login"');
       const path = this.toPath(input.url);
       const pathname = path.split('?')[0] ?? path;
-      if (isRiskyPath(pathname)) {
+      if (isRiskyPath(pathname) && !this.approvedSteps.has(input.step_id)) {
         this.refuse({
           layer: 3,
           kind: 'navigation',
@@ -236,13 +277,23 @@ export class Session {
       const { locator, code, quality } = await this.resolve(input.ref, input.action);
       // Layer 3: judge the element before anything happens to it.
       if (input.action === 'click' || input.action === 'press') {
-        const decision = assessAction(
+        let decision = assessAction(
           await describeElement(locator, code),
-          { action: input.action, key: input.value, mode: 'record' },
+          {
+            action: input.action,
+            key: input.value,
+            mode: 'record',
+            stepApproved: this.approvedSteps.has(input.step_id),
+          },
           this.opts.guardrails,
         );
+        if (decision.approvedRisk) decision = this.bindToOneElement(input.step_id, code, decision);
         this.log.add(decision, input.step_id);
         if (decision.outcome !== 'allowed') throw new GuardrailBlockedError(decision);
+        if (decision.approvedRisk) {
+          this.riskyActions.push({ step_id: input.step_id, target: decision.target });
+          this.acceptDialogFor = input.step_id;
+        }
       }
       let secret: SecretField | undefined;
       let value = input.value;
@@ -253,27 +304,34 @@ export class Session {
           value = resolveSecret(this.opts.persona, secret, this.opts.env);
         }
       }
-      switch (input.action) {
-        case 'click':
-          await locator.click();
-          break;
-        case 'fill':
-          await locator.fill(value ?? '');
-          break;
-        case 'select':
-          if (value === undefined) throw new Error('select needs a value (option label or value)');
-          await locator.selectOption(value);
-          break;
-        case 'check':
-          await locator.check();
-          break;
-        case 'uncheck':
-          await locator.uncheck();
-          break;
-        case 'press':
-          if (!value) throw new Error('press needs a key, e.g. "Enter"');
-          await locator.press(value);
-          break;
+      try {
+        switch (input.action) {
+          case 'click':
+            await locator.click();
+            break;
+          case 'fill':
+            await locator.fill(value ?? '');
+            break;
+          case 'select':
+            if (value === undefined) {
+              throw new Error('select needs a value (option label or value)');
+            }
+            await locator.selectOption(value);
+            break;
+          case 'check':
+            await locator.check();
+            break;
+          case 'uncheck':
+            await locator.uncheck();
+            break;
+          case 'press':
+            if (!value) throw new Error('press needs a key, e.g. "Enter"');
+            await locator.press(value);
+            break;
+        }
+      } finally {
+        // An approval covers this action's own dialog, nothing that comes later.
+        this.acceptDialogFor = undefined;
       }
       entry = {
         type: 'action',
@@ -441,6 +499,26 @@ export class Session {
   private currentPath(): string {
     const u = new URL(this.page.url());
     return u.pathname + u.search;
+  }
+
+  /**
+   * A step is one user action, so an approval allows risky actions on one element: the first one
+   * used in the step. A different risky element in the same step needs its own approval.
+   */
+  private bindToOneElement(stepId: string, locator: string, decision: Decision): Decision {
+    const first = this.riskyTargets.get(stepId);
+    if (first === undefined) {
+      this.riskyTargets.set(stepId, locator);
+      return decision;
+    }
+    if (first === locator) return decision;
+    return {
+      layer: 3,
+      kind: 'action',
+      outcome: 'needs_approval',
+      target: decision.target,
+      reason: `step ${stepId} was approved for another element (${first}), not for this one. Split it into its own step and ask the user to approve that step`,
+    };
   }
 
   /** Log a decision and stop: nothing has been performed yet. */

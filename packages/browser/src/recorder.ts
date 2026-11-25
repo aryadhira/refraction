@@ -5,10 +5,13 @@ import {
   type Recording,
   type RecordingEntry,
   RecordingSchema,
+  type RiskyAction,
 } from '@refraction/core';
 
 export function buildRecording(args: {
   flow: FlowInput;
+  flowHash: string;
+  riskyActions?: RiskyAction[];
   baseURL: string;
   testIdAttribute: string;
   entries: RecordingEntry[];
@@ -17,6 +20,8 @@ export function buildRecording(args: {
   return RecordingSchema.parse({
     version: 1,
     flow: args.flow,
+    flow_hash: args.flowHash,
+    risky_actions: args.riskyActions ?? [],
     base_url: args.baseURL,
     test_id_attribute: args.testIdAttribute,
     recorded_at: (args.now ?? new Date()).toISOString(),

@@ -27,6 +27,9 @@
 | ADR-0018 | Personas log in through recorded login setup flows (refines ADR-0007)             | Accepted | 2026-11-22 |
 | ADR-0019 | Prefer role locators over text-based normalize() results (refines ADR-0017) | Accepted | 2026-11-22 |
 | ADR-0020 | Guardrail scope: network rules for unknown hosts, keyword scope, dialogs, strict config (refines ADR-0009) | Accepted | 2026-11-24 |
+| ADR-0021 | Approval is a content hash plus how the user confirmed (refines ADR-0008, ADR-0009) | Accepted | 2026-11-25 |
+| ADR-0022 | Flow files are the source of truth; a recording keeps a snapshot and a hash (refines ADR-0005) | Accepted | 2026-11-25 |
+| ADR-0023 | Dialogs are accepted only inside a user-approved risky action (refines ADR-0020) | Accepted | 2026-11-25 |
 
 ## Log
 
@@ -576,6 +579,116 @@ SendGrid).
 - Layers 1 to 4 apply to record mode now. Run mode (generated fixture) and explore mode follow in
   later M1 slices; until then `refraction_run` executes plain Playwright.
 
+### ADR-0021: Approval is a content hash plus how the user confirmed (refines ADR-0008, ADR-0009)
+
+- **Date:** 2026-11-25
+- **Status:** Accepted
+- **Source:** plan 00003 (analysis 00004)
+
+**Context**
+ADR-0008 says only user-approved flows are recorded, and ADR-0020 refuses every risky action until
+the user can allow one. But the agent is the one calling Refraction's tools, so "the user approved"
+needs a meaning stronger than the agent saying so. An agent can always call an approve tool itself,
+and an agent with a shell can edit a file. The realistic risk is an over-eager agent, not a hostile one.
+
+**Decision**
+1. **Approval is stored with a hash of what was approved.** A flow file has a `status` and an
+   `approval` block (`content_hash`, `approved_at`, `via`, `user_said?`, `approved_risky_steps`). The
+   hash covers the persona, the kind, the preconditions and the steps with their expectations
+   (`v1:sha256:…`), not the name, priority, description or source. The status that counts is
+   computed on every read: a flow whose approval is missing or doesn't match its current content is a
+   **draft**, whoever edited it and however.
+2. **Only Refraction sets status and approval.** They can't be passed through any tool input.
+3. **Confirmation, two paths.** When the host declares the MCP elicitation capability, the user is
+   asked directly through the host (the 2025 push request or the 2026-07-28 multi-round-trip
+   result), with the flow in plain language and the risky steps called out. The form needs a ticked
+   box; accept alone is not an approval. When the host can ask, a confirmation passed by the agent is
+   ignored. Otherwise the tool returns a one-time token (10 minutes, bound to the flow's content
+   hash and risky steps) and a text to show the user; the agent calls again with the token and the
+   user's own words, which are stored.
+4. **Risky steps.** `approved_risky_steps` names steps where the user allows the risky action. An
+   approved step allows risky actions on **one element** (the first used), plus the requests and the
+   first dialog that action causes; hosts and providers (layers 1 and 2) are never lifted. Every
+   risky action performed is saved in the recording and returned by `refraction_record_finish`, so
+   the user can review it. Actions must name a step of the flow being recorded.
+5. **Stale needs no new approval.** A `stale` flow whose hash still matches can be re-recorded.
+   Editing steps or expectations (by any means) makes the flow a draft. Login flows follow the same
+   rules until `init` smooths onboarding.
+
+**Alternatives considered**
+
+1. Chat only, one call: rejected; nothing stops an agent approving its own flows.
+2. An out-of-band CLI the user must run: rejected; poor for non-testers and not agent-proof either.
+3. Elicitation required: rejected; hosts without it, or with a broken prompt (reported for some Cursor
+   versions), could never approve.
+4. Step-level approval for any risky action tagged with the step: rejected; an agent could tag a
+   different risky action with an approved step id.
+
+**Consequences**
+- The chat path is an honor system. It is auditable (the user's reply is stored) and the integrity
+  guarantee holds either way: no edit survives an approval unnoticed.
+- In the 2026 round-trip the user answers about the text shown in the first round; the tool re-reads
+  the flow and refuses to store an approval if its hash changed in between.
+- Elicitation behaviour in real hosts was verified against the SDK's own client in both eras, not in
+  the hosts themselves; that check is manual (plan 00003).
+- Flows that change data can't be replayed repeatedly until a reset hook exists (later slice).
+
+### ADR-0022: Flow files are the source of truth; a recording keeps a snapshot and a hash (refines ADR-0005)
+
+- **Date:** 2026-11-25
+- **Status:** Accepted
+- **Source:** plan 00003 (analysis 00004)
+
+**Context**
+In M0 a flow was passed inline by the agent and embedded in the recording. Users must review, edit
+and approve flows in plain language (ADR-0008), and specs must stay regenerable from recordings
+(ADR-0005) even if someone edits the flow afterwards.
+
+**Decision**
+Each flow is `.refraction/flows/<id>.yaml` (login flows are `_login.<persona>.yaml`), with the plain
+language content, `status`, `priority`, `description`, `preconditions`, `source` and `approval`.
+There is no stored `spec` path (it is derived from the id). The recording stays the source specs are
+regenerated from: it keeps a snapshot of the flow it was made from, the `flow_hash` of that content,
+and the risky actions performed. Refraction rewrites flow files with a fixed key order and does not
+preserve hand-written comments; hand edits are detected by the hash.
+
+**Alternatives considered**
+
+1. The recording references the flow by id and codegen reads the YAML: rejected; regenerating a spec
+   after a hand edit would silently change what the spec claims to test.
+2. One file holding the text and the recorded locators: rejected; it mixes what the user reviews with
+   generated locators.
+
+**Consequences**
+Flow content is stored twice (the file and the recording snapshot); the hash ties them together. M0
+recordings have no flow file and are re-recorded. Unreadable flow files are listed with their error
+and never crash a tool.
+
+### ADR-0023: Dialogs are accepted only inside a user-approved risky action (refines ADR-0020)
+
+- **Date:** 2026-11-25
+- **Status:** Accepted
+- **Source:** plan 00003 (analysis 00004)
+
+**Context**
+ADR-0020 dismisses every dialog, so an action the user approved, such as a Delete behind
+`confirm("Delete?")`, could never complete.
+
+**Decision**
+While an approved risky action runs, the **first** dialog it opens is accepted. The recorder saves a
+`dialog` entry before that action's entry, and codegen emits `page.once('dialog', (dialog) =>
+dialog.accept());` before the action, so replay does the same. Every other dialog is still
+dismissed, including a second dialog from the same action, so recording and replay agree.
+
+**Alternatives considered**
+
+1. Accept every dialog during recording: rejected; it would perform actions the filter never saw.
+2. Keep dismissing: rejected; approved deletes would be untestable.
+
+**Consequences**
+Replay depends on the dialog appearing in the same place. A flow where one action opens several
+confirmation dialogs needs one step per risky action.
+
 ## Revision history
 
 | Date       | Change                                                                                  | Ref             |
@@ -585,3 +698,4 @@ SendGrid).
 | 2026-11-22 | Added ADR-0014 … ADR-0018 (Node policy, toolchain, MCP SDK v2, locators, persona login) | analysis 00002  |
 | 2026-11-22 | Added ADR-0019 (role locators preferred over text-based normalize() results) | plan 00001 |
 | 2026-11-24 | Added ADR-0020 (guardrail scope refinements) | plan 00002 |
+| 2026-11-25 | Added ADR-0021 (approval), ADR-0022 (flow files), ADR-0023 (approved dialogs) | plan 00003 |

@@ -19,6 +19,8 @@ const login: Recording = {
   base_url: 'http://localhost:5173',
   test_id_attribute: 'data-testid',
   recorded_at: '2026-11-22T00:00:00.000Z',
+  flow_hash: 'v1:sha256:test',
+  risky_actions: [],
   entries: [
     { type: 'action', step_id: 's1', action: 'navigate', url: '/login' },
     {
@@ -121,6 +123,48 @@ describe('generateSpec', () => {
       "await expect(page.getByTestId('invoice-total')).toContainText('Rp 1.000.000');",
     );
     expect(spec).not.toContain('function secret');
+  });
+});
+
+describe('dialogs the user approved', () => {
+  const withDialog: Recording = {
+    ...flow,
+    risky_actions: [{ step_id: 's1', target: 'button "Delete order 7"' }],
+    entries: [
+      { type: 'action', step_id: 's1', action: 'navigate', url: '/orders' },
+      {
+        type: 'dialog',
+        step_id: 's1',
+        action: 'accept',
+        message: 'Delete order 7?\nThis cannot be undone.',
+      },
+      {
+        type: 'action',
+        step_id: 's1',
+        action: 'click',
+        locator: "getByRole('button', { name: 'Delete order 7' })",
+        quality,
+      },
+    ],
+  };
+
+  it('registers the accept handler before the action that opens the dialog', () => {
+    const lines = generateSpec(withDialog)
+      .split('\n')
+      .map((l) => l.trim());
+    const handler = lines.indexOf("page.once('dialog', (dialog) => dialog.accept());");
+    const click = lines.indexOf(
+      "await page.getByRole('button', { name: 'Delete order 7' }).click();",
+    );
+    expect(handler).toBeGreaterThan(0);
+    expect(click).toBe(handler + 1);
+    expect(lines[handler - 1]).toBe(
+      '// accepts the dialog the user approved: "Delete order 7? This cannot be undone."',
+    );
+  });
+
+  it('writes nothing about dialogs when none was approved', () => {
+    expect(generateSpec(flow)).not.toContain('dialog');
   });
 });
 

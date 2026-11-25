@@ -25,6 +25,8 @@ export interface Decision {
   /** What was judged: a URL, an element description or a dialog message. */
   target: string;
   reason: string;
+  /** True when a risky action was allowed because the user approved its step (ADR-0021). */
+  approvedRisk?: boolean;
 }
 
 /** A decision as logged by a session. */

@@ -29,6 +29,7 @@
     "@refraction/codegen": "workspace:*",
     "@refraction/core": "workspace:*",
     "@refraction/demo-app": "workspace:*",
+    "@refraction/destructive-app": "workspace:*",
     "@refraction/runner": "workspace:*",
     "tsdown": "0.23.7"
   }

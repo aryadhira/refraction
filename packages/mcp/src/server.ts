@@ -1,18 +1,41 @@
 import { McpServer } from '@modelcontextprotocol/server';
-import { ActionKindSchema, ExpectKindSchema, type GuardrailDecision } from '@refraction/core';
+import { specFileNameFor } from '@refraction/codegen';
+import {
+  ActionKindSchema,
+  ExpectKindSchema,
+  effectiveStatus,
+  FlowSaveInputSchema,
+  FlowStatusSchema,
+  type GuardrailDecision,
+  listFlows,
+} from '@refraction/core';
 import { runFlows } from '@refraction/runner';
 import { z } from 'zod';
+import { ApprovalTokens, askUser, type ElicitContext } from './approval';
+import {
+  deleteFlowTool,
+  getFlowTool,
+  listFlowsTool,
+  mustRead,
+  prepareApproval,
+  recordApproval,
+  saveFlowTool,
+  statusView,
+} from './flows';
 import { projectDir, Recorder } from './recording-state';
 
 export const VERSION = '0.0.0';
 
 const INSTRUCTIONS = `Refraction records user flows in a real browser and turns them into Playwright tests.
-Workflow: refraction_record_start (login flow "_login.<persona>" first, kind "login") → read the snapshot →
-refraction_act / refraction_expect using refs from the LATEST snapshot → refraction_record_finish → refraction_run.
+Workflow: refraction_flow_save (plain-language steps and expectations, as a draft) → show the flow to the user →
+refraction_flow_approve (only after the user confirms; never on their behalf) → refraction_record_start with the flow_id
+(the login flow "_login.<persona>" first, kind "login") → read the snapshot → refraction_act / refraction_expect using refs
+from the LATEST snapshot → refraction_record_finish → refraction_run.
+A flow is only recorded while its approval matches its current steps: editing a flow sends it back to draft.
 Use "{{persona.username}}" and "{{persona.password}}" as fill values for credentials; never type real secrets.
 Guardrails are enforced in code: risky actions (delete, pay, send, …), other hosts and payment or email APIs are blocked.
 A "BLOCKED by Refraction guardrail" error is final: do not retry, do not look for another way to trigger it, and tell the user.
-Only the user can allow a blocked action.`;
+Only the user can allow a risky step, by approving the flow with that step listed in approved_risky_steps.`;
 
 type Content = { type: 'text'; text: string };
 
@@ -32,10 +55,10 @@ function fail(error: unknown) {
 }
 
 /** Wrap a handler so errors become tool errors the agent can read, not protocol failures. */
-function guarded<A>(fn: (args: A) => Promise<ReturnType<typeof ok>>) {
-  return async (args: A) => {
+function guarded<A, R>(fn: (args: A, ctx: ElicitContext) => Promise<R>) {
+  return async (args: A, ctx: unknown) => {
     try {
-      return await fn(args);
+      return await fn(args, ctx as ElicitContext);
     } catch (e) {
       console.error('[refraction]', e);
       return fail(e);
@@ -43,44 +66,172 @@ function guarded<A>(fn: (args: A) => Promise<ReturnType<typeof ok>>) {
   };
 }
 
-const FlowInputSchema = z.object({
-  id: z.string().describe('kebab-case id, or "_login.<persona>" for a login flow'),
-  name: z.string().describe('Plain-language name, e.g. "Admin creates a draft invoice"'),
-  persona: z.string().describe('Persona from .refraction/config.yaml, e.g. "admin"'),
-  kind: z.enum(['flow', 'login']).optional().describe('"login" for the persona login flow'),
-  steps: z
-    .array(
-      z.object({
-        id: z.string().describe('Short step id, e.g. "s1"'),
-        do: z.string().describe('What the user does, in plain language'),
-        expect: z.array(z.string()).optional().describe('Expected outcomes, in plain language'),
-      }),
-    )
-    .min(1),
-});
-
 export function createServer(recorder = new Recorder()): McpServer {
   const server = new McpServer(
     { name: 'refraction', version: VERSION },
     { capabilities: { tools: {} }, instructions: INSTRUCTIONS },
   );
 
+  const tokens = new ApprovalTokens();
+
+  server.registerTool(
+    'refraction_flow_save',
+    {
+      description:
+        'Create or update a flow as a DRAFT: persona, plain-language steps and expected outcomes, taken from the code and the UI. Status and approval can not be set here. Changing steps or expectations of an approved flow sends it back to draft. Afterwards show the flow to the user and ask for their confirmation.',
+      inputSchema: z.object({ flow: FlowSaveInputSchema }),
+    },
+    guarded(async ({ flow }) =>
+      ok(await saveFlowTool(projectDir(), FlowSaveInputSchema.parse(flow))),
+    ),
+  );
+
+  server.registerTool(
+    'refraction_flow_list',
+    {
+      description:
+        'List flows with the status that counts (draft, approved, active, stale). A flow edited after approval is listed as draft, with a note.',
+      inputSchema: z.object({
+        status: FlowStatusSchema.optional(),
+        persona: z.string().optional(),
+      }),
+    },
+    guarded(async (filter) => ok(await listFlowsTool(projectDir(), filter))),
+  );
+
+  server.registerTool(
+    'refraction_flow_get',
+    {
+      description:
+        'Get one flow: its steps, its status, its approval and whether it has a recording.',
+      inputSchema: z.object({ flow_id: z.string() }),
+    },
+    guarded(async ({ flow_id }) => ok(await getFlowTool(projectDir(), flow_id))),
+  );
+
+  server.registerTool(
+    'refraction_flow_delete',
+    {
+      description:
+        'Delete a flow and the recording and spec Refraction generated for it. Only when the user asks.',
+      inputSchema: z.object({ flow_id: z.string() }),
+    },
+    guarded(async ({ flow_id }) => ok(await deleteFlowTool(projectDir(), flow_id))),
+  );
+
+  server.registerTool(
+    'refraction_flow_approve',
+    {
+      description:
+        "Ask the USER to approve a flow so it can be recorded. NEVER call this without the user having seen the flow and said yes, and never approve on their behalf. The user is asked directly when their tool supports it; otherwise this returns a token and a text to show the user, and you call it again with the token and the user's exact reply. Steps listed in approved_risky_steps are steps where the user allows the risky action (delete, pay, send, …) of that one step.",
+      inputSchema: z.object({
+        flow_id: z.string(),
+        approved_risky_steps: z
+          .array(z.string())
+          .optional()
+          .describe(
+            'Step ids in which the user allows a risky action. Leave out unless the user said so.',
+          ),
+        confirmation: z
+          .object({
+            token: z.string(),
+            user_said: z.string().min(1).describe("The user's own reply, word for word"),
+          })
+          .optional()
+          .describe('Second call only, when this tool asked you to show the flow to the user'),
+      }),
+    },
+    guarded(async ({ flow_id, approved_risky_steps, confirmation }, ctx) => {
+      const dir = projectDir();
+      const prepared = await prepareApproval(dir, flow_id, approved_risky_steps);
+      if (prepared.alreadyApproved) {
+        const view = statusView(prepared.flow);
+        return ok({
+          flow_id,
+          status: view.status,
+          note: 'Already approved with exactly these risky steps. Nothing to do.',
+        });
+      }
+      const message = `${prepared.text}\n\nTick the box and accept to approve this flow. Decline if anything is wrong.`;
+
+      // The host asks the user directly. This also means an agent can not bypass the question by
+      // passing a confirmation: when the host can ask, we always ask.
+      const asked = await askUser(server, ctx, message);
+      if (asked.kind === 'input_required') return asked.result;
+      if (asked.kind === 'decision') {
+        if (asked.decision === 'declined') {
+          return ok({
+            flow_id,
+            approved: false,
+            next_step:
+              'The user declined. Do not ask again with the same flow. Ask them what to change, then update the flow with refraction_flow_save.',
+          });
+        }
+        const approved = await recordApproval(dir, prepared, { via: 'elicitation' });
+        return ok({
+          flow_id,
+          approved: true,
+          status: statusView(approved).status,
+          approved_risky_steps: approved.approval?.approved_risky_steps ?? [],
+          next_step: 'Call refraction_record_start to record it.',
+        });
+      }
+
+      // Chat fallback: the host can't ask the user, so the agent relays their words.
+      if (!confirmation) {
+        return ok({
+          flow_id,
+          status: 'needs_user_confirmation',
+          show_the_user: prepared.text,
+          confirmation_token: tokens.issue(flow_id, prepared.hash, prepared.riskySteps),
+          next_step:
+            'Show the flow above to the user, word for word, and ask them to confirm. Only after they reply, call refraction_flow_approve again with the same flow_id and approved_risky_steps plus confirmation: { token, user_said } where user_said is their reply. Do not approve on their behalf. If they ask for changes, update the flow instead.',
+        });
+      }
+      const redeemed = tokens.redeem(
+        confirmation.token,
+        flow_id,
+        prepared.hash,
+        prepared.riskySteps,
+      );
+      if (!redeemed.ok) {
+        throw new Error(
+          `The confirmation was not accepted: ${redeemed.reason}. Call refraction_flow_approve again without a confirmation to start over.`,
+        );
+      }
+      const approved = await recordApproval(dir, prepared, {
+        via: 'chat',
+        user_said: confirmation.user_said,
+      });
+      return ok({
+        flow_id,
+        approved: true,
+        status: statusView(approved).status,
+        approved_risky_steps: approved.approval?.approved_risky_steps ?? [],
+        next_step: 'Call refraction_record_start to record it.',
+      });
+    }),
+  );
+
   server.registerTool(
     'refraction_record_start',
     {
       description:
-        'Start recording a user flow in a browser. Record the persona login flow (kind "login", id "_login.<persona>") before any other flow for that persona. Returns an accessibility snapshot with element refs.',
-      inputSchema: z.object({ flow: FlowInputSchema }),
+        'Start recording an APPROVED flow in a browser (see refraction_flow_save and refraction_flow_approve). Record the persona login flow (kind "login", id "_login.<persona>") before any other flow for that persona. Returns the steps to perform and an accessibility snapshot with element refs.',
+      inputSchema: z.object({ flow_id: z.string() }),
     },
-    guarded(async ({ flow }) => {
-      const r = await recorder.start(flow);
+    guarded(async ({ flow_id }) => {
+      const r = await recorder.start(flow_id);
       return ok(
         {
-          recording: r.flow.id,
-          persona: r.flow.persona,
+          recording: r.file.id,
+          persona: r.file.persona,
           url: r.url,
+          steps: r.file.steps,
+          approved_risky_steps: r.file.approval?.approved_risky_steps ?? [],
           ...(r.warnings.length ? { warnings: r.warnings } : {}),
-          next_step: 'Call refraction_act with action "navigate" and a path, e.g. "/login".',
+          next_step:
+            'Perform each step in order with refraction_act and refraction_expect, using the step ids above. Start with action "navigate" and a path, e.g. "/login".',
         },
         r.snapshot,
       );
@@ -114,6 +265,7 @@ export function createServer(recorder = new Recorder()): McpServer {
       }),
     },
     guarded(async (input) => {
+      recorder.checkStep(input.step_id);
       const r = await recorder.current.session.act(input);
       return ok(
         {
@@ -140,6 +292,7 @@ export function createServer(recorder = new Recorder()): McpServer {
       }),
     },
     guarded(async (input) => {
+      recorder.checkStep(input.step_id);
       const r = await recorder.current.session.expect(input);
       return ok(
         {
@@ -160,9 +313,14 @@ export function createServer(recorder = new Recorder()): McpServer {
       inputSchema: z.object({}),
     },
     guarded(async () => {
-      const { files, replay, guardrail } = await recorder.finish();
+      const done = await recorder.finish();
+      const { files, replay, guardrail } = done;
       return ok({
         files,
+        flow_status: done.flowStatus,
+        ...(done.note ? { note: done.note } : {}),
+        // Risky actions Refraction performed under the user's approval: show them to the user.
+        ...(done.riskyActions.length ? { risky_actions_performed: done.riskyActions } : {}),
         guardrail: {
           counts: guardrail.counts,
           allowed_requests: guardrail.allowedRequests,
@@ -177,8 +335,8 @@ export function createServer(recorder = new Recorder()): McpServer {
           globalErrors: replay.globalErrors,
         },
         next_step: replay.ok
-          ? 'Recorded and verified. Call refraction_run to run flows.'
-          : 'Replay failed. Read the error, then re-record the flow.',
+          ? 'Recorded and verified; the flow is now active. Call refraction_run to run active flows.'
+          : 'Replay failed, so the flow stays approved but not active. Read the error, then record it again.',
       });
     }),
   );
@@ -199,20 +357,46 @@ export function createServer(recorder = new Recorder()): McpServer {
     'refraction_run',
     {
       description:
-        'Run recorded flows with Playwright (deterministic, headless). Login setups run first automatically.',
+        'Run ACTIVE flows with Playwright (deterministic, headless). Login setups run first automatically. Default: all active flows.',
       inputSchema: z.object({
-        flow_ids: z.array(z.string()).optional().describe('Flow ids to run; default all'),
+        flow_ids: z
+          .array(z.string())
+          .optional()
+          .describe('Flow ids to run; default all active flows'),
         repeat_each: z.number().int().min(1).max(50).optional(),
       }),
     },
     guarded(async ({ flow_ids, repeat_each }) => {
+      const dir = projectDir();
+      const all = (await listFlows(dir)).flatMap((e) => (e.flow ? [e.flow] : []));
+      const active = all.filter((f) => f.kind === 'flow' && effectiveStatus(f).status === 'active');
+      let chosen = active;
+      if (flow_ids) {
+        chosen = [];
+        for (const id of flow_ids) {
+          const flow = await mustRead(dir, id);
+          const { status } = statusView(flow);
+          if (flow.kind !== 'flow' || status !== 'active') {
+            throw new Error(
+              `Flow "${id}" is ${flow.kind === 'login' ? 'a login flow (it runs automatically before the others)' : `not active (it is ${status})`}. Only active flows run.`,
+            );
+          }
+          chosen.push(flow);
+        }
+      }
+      if (chosen.length === 0) {
+        throw new Error(
+          'There are no active flows to run. Record an approved flow with refraction_record_start first.',
+        );
+      }
       const r = await runFlows({
-        projectDir: projectDir(),
-        files: flow_ids?.map((id) => `${id}.spec.ts`),
+        projectDir: dir,
+        files: chosen.map(specFileNameFor),
         repeatEach: repeat_each,
       });
       return ok({
         ok: r.ok,
+        ran: chosen.map((f) => f.id),
         passed: r.passed,
         failed: r.failed,
         flaky: r.flaky,

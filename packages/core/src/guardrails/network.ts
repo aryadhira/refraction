@@ -81,7 +81,19 @@ export interface RequestInfo {
  *     so fonts and CDNs keep working.
  *  3. Risky HTTP, on any host: DELETE, or a non-GET to a risky path (layer 3).
  */
-export function decideRequest(req: RequestInfo, g: Guardrails): Decision {
+export interface RequestOptions {
+  /**
+   * The current step is one the user approved: lift the risky-HTTP rule (layer 3) only. Hosts and
+   * providers (layers 1 and 2) are never lifted by a step approval.
+   */
+  allowRiskyHttp?: boolean;
+}
+
+export function decideRequest(
+  req: RequestInfo,
+  g: Guardrails,
+  opts: RequestOptions = {},
+): Decision {
   const kind: DecisionKind = req.isNavigation ? 'navigation' : 'request';
   let url: URL;
   try {
@@ -130,7 +142,10 @@ export function decideRequest(req: RequestInfo, g: Guardrails): Decision {
     }
   }
 
-  if (method === 'DELETE' || (!SAFE_METHODS.has(method) && isRiskyPath(url.pathname))) {
+  if (
+    !opts.allowRiskyHttp &&
+    (method === 'DELETE' || (!SAFE_METHODS.has(method) && isRiskyPath(url.pathname)))
+  ) {
     return {
       layer: 3,
       kind,
