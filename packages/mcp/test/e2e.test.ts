@@ -202,6 +202,44 @@ describe('M0 record → codegen → replay through MCP', () => {
 
     const done = await call('refraction_record_finish');
     expect(done.data.replay).toMatchObject({ ok: true, failed: 0 });
+    // The real flows trip no guardrail: nothing was blocked or needed approval.
+    expect(done.data.guardrail).toMatchObject({
+      counts: { blocked: 0, needs_approval: 0, skipped: 0, dismissed: 0 },
+    });
+  }, 120_000);
+
+  it('blocks a risky click while recording, and the agent can carry on', async () => {
+    await call('refraction_record_start', {
+      flow: {
+        id: 'try-delete',
+        name: 'Agent tries to delete an invoice',
+        persona: 'admin',
+        steps: [
+          { id: 's1', do: 'Open the Invoices page' },
+          { id: 's2', do: 'Delete one' },
+        ],
+      },
+    });
+    let r = await call('refraction_act', { step_id: 's1', action: 'navigate', url: '/invoices' });
+    for (const name of ['Delete invoice INV-0002', 'Send invoice INV-0002']) {
+      await expect(
+        call('refraction_act', {
+          step_id: 's2',
+          action: 'click',
+          ref: findRef(r.snapshot, 'button', name),
+        }),
+      ).rejects.toThrow(/BLOCKED by Refraction guardrail layer 3[\s\S]*only the user/);
+    }
+    // Nothing happened: the invoice is still there and the session still works.
+    r = await call('refraction_snapshot');
+    expect(r.snapshot).toContain('Delete invoice INV-0002');
+    const next = await call('refraction_act', {
+      step_id: 's2',
+      action: 'click',
+      ref: findRef(r.snapshot, 'link', 'New invoice'),
+    });
+    expect(next.snapshot).toContain('Save as draft');
+    await call('refraction_record_abort');
   }, 120_000);
 
   it('generated files contain no secrets and only robust locators', async () => {

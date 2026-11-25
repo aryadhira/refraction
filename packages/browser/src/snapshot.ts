@@ -4,7 +4,7 @@
  */
 export function findRef(snapshot: string, role: string, name?: string): string {
   for (const line of snapshot.split('\n')) {
-    const m = /^\s*- ([\w-]+)(?: "((?:[^"\\]|\\.)*)")?.*\[ref=(e\d+)\]/.exec(line);
+    const m = /^\s*- ([\w-]+)(?: "((?:[^"\\]|\\.)*)")?.*\[ref=(\w+)\]/.exec(line);
     if (!m || m[1] !== role) continue;
     if (name !== undefined && m[2] !== name) continue;
     return m[3] as string;

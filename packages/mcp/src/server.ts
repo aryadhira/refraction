@@ -1,5 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/server';
-import { ActionKindSchema, ExpectKindSchema } from '@refraction/core';
+import { ActionKindSchema, ExpectKindSchema, type GuardrailDecision } from '@refraction/core';
 import { runFlows } from '@refraction/runner';
 import { z } from 'zod';
 import { projectDir, Recorder } from './recording-state';
@@ -9,7 +9,10 @@ export const VERSION = '0.0.0';
 const INSTRUCTIONS = `Refraction records user flows in a real browser and turns them into Playwright tests.
 Workflow: refraction_record_start (login flow "_login.<persona>" first, kind "login") → read the snapshot →
 refraction_act / refraction_expect using refs from the LATEST snapshot → refraction_record_finish → refraction_run.
-Use "{{persona.username}}" and "{{persona.password}}" as fill values for credentials; never type real secrets.`;
+Use "{{persona.username}}" and "{{persona.password}}" as fill values for credentials; never type real secrets.
+Guardrails are enforced in code: risky actions (delete, pay, send, …), other hosts and payment or email APIs are blocked.
+A "BLOCKED by Refraction guardrail" error is final: do not retry, do not look for another way to trigger it, and tell the user.
+Only the user can allow a blocked action.`;
 
 type Content = { type: 'text'; text: string };
 
@@ -18,6 +21,10 @@ function ok(data: Record<string, unknown>, snapshot?: string) {
   if (snapshot !== undefined) content.push({ type: 'text', text: `Snapshot:\n${snapshot}` });
   return { content };
 }
+
+/** Only what a guardrail stopped or changed; routine "allowed" decisions are noise for the agent. */
+const notable = (decisions: readonly GuardrailDecision[]) =>
+  decisions.filter((d) => d.outcome !== 'allowed');
 
 function fail(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
@@ -72,6 +79,7 @@ export function createServer(recorder = new Recorder()): McpServer {
           recording: r.flow.id,
           persona: r.flow.persona,
           url: r.url,
+          ...(r.warnings.length ? { warnings: r.warnings } : {}),
           next_step: 'Call refraction_act with action "navigate" and a path, e.g. "/login".',
         },
         r.snapshot,
@@ -96,7 +104,7 @@ export function createServer(recorder = new Recorder()): McpServer {
     'refraction_act',
     {
       description:
-        'Perform one user action and record it under a flow step. Use refs from the latest snapshot. For credentials, use value "{{persona.username}}" or "{{persona.password}}".',
+        'Perform one user action and record it under a flow step. Use refs from the latest snapshot. For credentials, use value "{{persona.username}}" or "{{persona.password}}". Risky actions are blocked by a guardrail; a block is final, ask the user instead of retrying.',
       inputSchema: z.object({
         step_id: z.string().describe('The flow step this action belongs to, e.g. "s2"'),
         action: ActionKindSchema,
@@ -112,6 +120,7 @@ export function createServer(recorder = new Recorder()): McpServer {
           recorded: r.entry,
           url: r.url,
           ...(r.entry.quality?.fragile ? { warning: r.entry.quality.reasons } : {}),
+          ...(notable(r.decisions).length ? { guardrail: notable(r.decisions) } : {}),
         },
         r.snapshot,
       );
@@ -132,7 +141,14 @@ export function createServer(recorder = new Recorder()): McpServer {
     },
     guarded(async (input) => {
       const r = await recorder.current.session.expect(input);
-      return ok({ recorded: r.entry, url: r.url }, r.snapshot);
+      return ok(
+        {
+          recorded: r.entry,
+          url: r.url,
+          ...(notable(r.decisions).length ? { guardrail: notable(r.decisions) } : {}),
+        },
+        r.snapshot,
+      );
     }),
   );
 
@@ -144,9 +160,14 @@ export function createServer(recorder = new Recorder()): McpServer {
       inputSchema: z.object({}),
     },
     guarded(async () => {
-      const { files, replay } = await recorder.finish();
+      const { files, replay, guardrail } = await recorder.finish();
       return ok({
         files,
+        guardrail: {
+          counts: guardrail.counts,
+          allowed_requests: guardrail.allowedRequests,
+          notable: guardrail.notable,
+        },
         replay: {
           ok: replay.ok,
           passed: replay.passed,

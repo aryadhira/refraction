@@ -7,7 +7,16 @@ import {
   type WrittenFiles,
   writeFlowFiles,
 } from '@refraction/codegen';
-import { type Config, type Flow, FlowSchema, loadConfig, loginFlowId } from '@refraction/core';
+import {
+  assertBaseUrlAllowed,
+  type Config,
+  type Flow,
+  FlowSchema,
+  guardrailWarnings,
+  loadConfig,
+  loginFlowId,
+  resolveGuardrails,
+} from '@refraction/core';
 import { type RunResult, runFlows } from '@refraction/runner';
 
 export const projectDir = () => process.env.REFRACTION_PROJECT_DIR ?? process.cwd();
@@ -32,7 +41,9 @@ export class Recorder {
     return this.active;
   }
 
-  async start(flowInput: unknown): Promise<{ flow: Flow; snapshot: string; url: string }> {
+  async start(
+    flowInput: unknown,
+  ): Promise<{ flow: Flow; snapshot: string; url: string; warnings: string[] }> {
     if (this.active) {
       throw new Error(
         `Already recording "${this.active.flow.id}". Call refraction_record_finish or refraction_record_abort first.`,
@@ -55,8 +66,12 @@ export class Recorder {
         );
       }
     }
+    // Layer 1: never start on a host that isn't allowed (Session checks again).
+    const guardrails = resolveGuardrails(config);
+    assertBaseUrlAllowed(config.base_url, guardrails);
     loadProjectEnv(dir);
     const session = await Session.launch({
+      guardrails,
       baseURL: config.base_url,
       persona: flow.persona,
       headed: config.browser.headed_record && !forceHeadless(),
@@ -64,11 +79,21 @@ export class Recorder {
       storageState,
     });
     this.active = { flow, config, session };
-    return { flow, snapshot: await session.snapshot(), url: session.page.url() };
+    return {
+      flow,
+      snapshot: await session.snapshot(),
+      url: session.page.url(),
+      warnings: guardrailWarnings(guardrails),
+    };
   }
 
-  async finish(): Promise<{ files: WrittenFiles; replay: RunResult }> {
+  async finish(): Promise<{
+    files: WrittenFiles;
+    replay: RunResult;
+    guardrail: ReturnType<Session['log']['summary']>;
+  }> {
     const { flow, config, session } = this.current;
+    const guardrail = session.log.summary();
     const recording = buildRecording({
       flow,
       baseURL: config.base_url,
@@ -81,7 +106,7 @@ export class Recorder {
     const files = await writeFlowFiles(dir, recording);
     // Replay once, headless, through Playwright itself (no LLM on the run path).
     const replay = await runFlows({ projectDir: dir, files: [specFileName(recording)] });
-    return { files, replay };
+    return { files, replay, guardrail };
   }
 
   async abort(): Promise<void> {

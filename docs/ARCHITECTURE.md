@@ -1,7 +1,8 @@
 # Refraction — Architecture
 
 > Source of truth for components, data flow, formats, data model and tech stack. Read at the start
-> of every session. Status: **designed, not yet implemented** (M0 not started).
+> of every session. Status: **M0 implemented** (record → codegen → replay, 7 MCP tools). M1 slice 1 added record-mode guardrails (§2.3). The rest of this document
+> is designed but not yet built (explore, flow files, classifier, report, sync, API, web).
 
 ## 1. Overview
 
@@ -155,38 +156,72 @@ plus code into good flows: critical paths first, expected outcomes from code, pl
 
 ### 2.3 Guardrail engine (`packages/core`, enforced in `packages/browser`)
 
-Applies to everything in Refraction's own browser (explore, record, run). Enforced in code; the
-agent cannot override it, only the user via config (ADR-0009).
+Applies to everything in Refraction's own browser. Enforced in code; the agent cannot override it,
+only the user via config (ADR-0009, scope in ADR-0020). **Status:** layers 1 to 4 are enforced in
+record mode (`Session`). Run mode (generated fixture) and explore mode are planned for later M1
+slices; until then `refraction_run` executes plain Playwright and `refraction_explore` doesn't exist.
+The engine itself is pure (`packages/core/src/guardrails/`): it decides, the session enforces.
 
-**Layer 1: host allowlist.** Allowed by default: `localhost`, `127.0.0.1`, `[::1]`, `*.localhost`,
-`*.local`, `*.test`. Any other `base_url` is refused unless added to `guardrails.allowed_hosts`
-(warning if it looks like production). Navigation away from allowed hosts is blocked.
+**Layer 1: host allowlist.** Allowed by default: `localhost`, `127.0.0.1`, `::1`, `*.localhost`,
+`*.local`, `*.test`, plus `guardrails.allowed_hosts` (exact hosts or `*.suffix`; a warning if an
+added host looks like a public site). `base_url` on any other host is refused when the session
+starts. A navigation of any frame (popups included) to another host is aborted, and a link to
+another host is refused before it is clicked.
 
-**Layer 2: network.** Requests from the page to known payment, email, SMS and push APIs are blocked
-by default. Seed blocklist: Stripe, PayPal, Midtrans, Xendit, SendGrid, Mailgun, Postmark, Resend,
-AWS SES, Twilio, Vonage, Firebase Cloud Messaging, OneSignal (extensible). The app's own backend on
-allowed hosts passes. Blocked requests are logged as evidence and noted in the run. Explicit
-exceptions go in `guardrails.network_allow`.
+**Layer 2: network.** Applied to every request through `context.route`:
 
-**Layer 3: action filter.** Before any click or submit, the element's accessible name, text,
-`aria-label`, `name`, `id`, nearby form action and URL path are checked against:
+- Requests to the seed blocklist are aborted for every method: Stripe, PayPal, Midtrans, Xendit,
+  SendGrid, Mailgun, Postmark, Resend, AWS SES, Twilio, Vonage, Firebase Cloud Messaging, OneSignal
+  (extend `BLOCKED_PROVIDERS`).
+- Any request that is not GET, HEAD or OPTIONS to a host that is not allowed is aborted, so an
+  unknown provider or webhook can't be reached. GETs to other hosts pass (fonts, CDNs).
+- WebSockets to hosts that are not allowed are closed. Service workers are blocked so they can't
+  bypass routing.
+- `guardrails.network_allow` exempts a host from these host rules.
 
-- risky keywords (configurable; English and Indonesian in v1): delete, remove, destroy, drop,
-  purge, deactivate, close account, cancel subscription, unsubscribe, pay, checkout, purchase, buy,
-  transfer, withdraw, send, invite, publish, reset all, hapus, bayar, kirim, nonaktifkan, …
-- risky HTTP: `DELETE` requests, or paths matching `/delete|/destroy|/remove|/pay|/checkout|/transfer`
+**Layer 3: action filter.** Before a click or an Enter keypress, the element is described from the
+DOM (tag, type, role, text, `aria-label`, `title`, `name`, `id`, form action, `href`) plus the
+normalized locator, which already carries the role and accessible name. It is never described
+through an aria snapshot, which would invalidate the agent's refs (ADR-0019). Then:
 
-| Mode    | Risky action                                                                                                         |
-| ------- | -------------------------------------------------------------------------------------------------------------------- |
-| Explore | Never performed; recorded as "risky element found, skipped"                                                          |
-| Record  | Blocked unless the step id is in the flow's `approved_risky_steps`                                                   |
-| Run     | Allowed only for steps approved during recording; anything else is blocked and the run is marked `guardrail_blocked` |
+- **Buttons, submit and button inputs, menu items, anything that submits a form** are checked against
+  the risky keywords, matched as whole words with plural and "-ing" forms (English and Indonesian:
+  delete, remove, destroy, drop, purge, deactivate, close account, cancel subscription, unsubscribe,
+  pay, checkout, purchase, buy, place order, transfer, withdraw, send, invite, publish, reset all,
+  hapus, bayar, beli, kirim, undang, terbitkan, nonaktifkan, tutup akun, batalkan langganan, berhenti
+  berlangganan, tarik dana; add more with `guardrails.extra_risky_keywords`), and the form action path
+  is checked against the risky paths.
+- **Enter in a field** is judged as submitting that field's form (its submit label and action path).
+- **Links** are checked only by host and risky URL path, never by their text, so a "Payments" nav link
+  passes.
+- **Navigating** (`navigate`) to a risky path is refused.
+- **Risky HTTP** at the network level, on any host: `DELETE`, or a non-GET to a risky path
+  (`delete`, `destroy`, `remove`, `purge`, `pay`, `payment(s)`, `checkout`, `purchase`, `transfer`,
+  `withdraw`, `unsubscribe` as a path segment).
 
-**Layer 4: limits.** Explore: max pages 30, max depth 4, max session 5 min (defaults). No file
-downloads executed; uploads only from `.refraction/fixtures/`. `confirm()` dialogs are dismissed
-while exploring.
+| Mode    | Risky action                                                                                                                        |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Explore | Never performed; recorded as "risky element found, skipped". Also skips logout links and risky GET paths. (planned)                  |
+| Record  | Refused (`needs_approval`) and not performed. Until flow approval exists (planned), nothing can allow it.                           |
+| Run     | Allowed only for steps approved during recording; anything else is blocked and the run is marked `guardrail_blocked`. (planned)     |
 
-**Audit:** every session logs guardrail decisions (allowed, blocked, needs approval) to the run evidence.
+**Layer 4: limits.** Dialogs (`confirm`, `alert`, `prompt`) are dismissed, never accepted, and
+reported. Downloads are not accepted. Explore limits (`explore.max_pages` 30, `max_depth` 4,
+`max_seconds` 300) are in the config and used by the explore tool when it exists. Uploads only from
+`.refraction/fixtures/` arrive with the upload action.
+
+**Agent-facing result.** A refusal throws `GuardrailBlockedError`; the MCP tool returns an error that
+names the layer, the element and the reason, and tells the agent not to retry or look for a
+workaround and to tell the user. Tool results include any blocked or dismissed decisions
+(`guardrail`), and `refraction_record_finish` returns a summary.
+
+**Audit:** every session keeps a decision log (allowed actions, blocked requests and navigations,
+dismissed dialogs, a count of allowed requests). Writing it into run evidence is planned (run path).
+
+**Testing:** `examples/destructive-app` has traps for each layer and a server-side ledger of every
+request that reaches it. Chromium maps its fake provider hosts to 127.0.0.1, so a miss shows in the
+ledger and nothing reaches the internet. A control test with no guardrails proves the ledger sees
+every leak. Fake hosts must not be on Chromium's HSTS preload list.
 
 ### 2.4 Recorder and codegen (`packages/browser`, `packages/codegen`)
 
@@ -318,33 +353,30 @@ repo/
 resolved from `REFRACTION_<PERSONA>_USERNAME` / `_PASSWORD` when the action runs. Recordings store only
 `secret: "username" | "password"`, never the value. Specs read the env var at run time.
 
-**`config.yaml`**
+**`config.yaml`** (the schema rejects unknown keys, so a typo can't silently drop a setting)
 
 ```yaml
 version: 1
 project: my-saas
 base_url: http://localhost:3000
-dev_server:
-  command: npm run dev # optional
-  ready_path: /
-reset_command: npm run db:seed:test # optional
-personas:
+personas: # name -> description; credentials come from REFRACTION_<NAME>_USERNAME / _PASSWORD
   admin:
-    login_path: /login
-    username_env: REFRACTION_ADMIN_EMAIL
-    password_env: REFRACTION_ADMIN_PASSWORD
     description: Workspace owner with billing access
+browser:
+  headed_record: true
+  test_id_attribute: data-testid
 guardrails:
-  allowed_hosts: []
+  allowed_hosts: [] # besides localhost, 127.0.0.1, ::1, *.localhost, *.local, *.test
   extra_risky_keywords: []
   network_allow: []
 explore:
   max_pages: 30
   max_depth: 4
-portal:
-  enabled: false
-  upload_evidence: false
+  max_seconds: 300
 ```
+
+Planned keys, not accepted by the schema until the slice that implements them: `dev_server`
+(`command`, `ready_path`), `reset_command`, `portal` (`enabled`, `upload_evidence`).
 
 **Flow (`flows/*.yaml`)**
 
@@ -488,3 +520,5 @@ refraction/
 | ---------- | -------------------------------------------------------------------------------------- | ----------------------------------- |
 | 2026-11-22 | Initial architecture from the v1 specification (split from the root `PROJECT_PLAN.md`) | analysis 00001, ADR-0004 … ADR-0012 |
 | 2026-11-22 | M0: locator strategy (normalize + role preference), snapshot settling, recordings dir, persona login setup projects, secret placeholders, tech stack versions and toolchain | plan 00001, ADR-0014 … ADR-0018 |
+| 2026-11-24 | Status line: M0 implemented, the rest still designed | plan 00001, changelog 00003 |
+| 2026-11-24 | §2.3 guardrails as built in record mode (network rules for unknown hosts, keyword scope, dialogs, destructive-app tests); §3.1 config reflects the strict schema and drops the stale persona keys | plan 00002, ADR-0020 |

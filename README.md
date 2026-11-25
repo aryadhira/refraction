@@ -13,10 +13,12 @@
 
 ---
 
-> **Status: M0 (early spike).** The record → generate → replay loop works and is tested end to end.
-> Guardrails, app exploration, flow files, `init`, failure classification and the web portal are
-> **not built yet** (see the [roadmap](docs/PROJECT_PLAN.md#6-milestones)). Don't point Refraction
-> at a production app.
+> **Status: early (M1 in progress).** The record → generate → replay loop works and is tested end
+> to end, and **recording is guarded** (see [Guardrails](#guardrails)). Running specs, app
+> exploration, flow files, `init`, failure classification and the web portal are **not built yet**
+> (see the [roadmap](docs/PROJECT_PLAN.md#6-milestones)). Generated specs run as plain Playwright
+> without guardrails for now, so use dev or test environments only. Never point Refraction at a
+> production app.
 
 ## What it does
 
@@ -91,7 +93,7 @@ pnpm test
 ```
 This builds the MCP server (`packages/mcp/dist/index.mjs`) and runs all tests. The tests include an
 end-to-end check that records two flows on the demo app through the MCP server and replays them
-**10 times**. Expect `27 passed`.
+**10 times**. Expect all tests to pass (133 at the time of writing).
 
 ## Try it with Claude Code
 
@@ -120,11 +122,11 @@ Open http://localhost:5173. You should see "Sign in to Demo Invoices". The demo 
 use the full path to your clone:
 ```powershell
 cd examples\demo-project
-claude mcp add refraction -- node D:\path\to\refraction\packages\mcp\dist\index.js
+claude mcp add refraction -- node D:\path\to\refraction\packages\mcp\dist\index.mjs
 ```
 ```bash
 cd examples/demo-project
-claude mcp add refraction -- node /path/to/refraction/packages/mcp/dist/index.js
+claude mcp add refraction -- node /path/to/refraction/packages/mcp/dist/index.mjs
 ```
 
 **4. Ask Claude.** Run `claude` in that folder and try:
@@ -170,8 +172,28 @@ M0 has no `init` command yet, so set it up by hand:
 4. Register the MCP server from your app's folder (step 3 above), start your dev server, and ask
    your agent to record the persona's login first, then your flows.
 
-Other MCP hosts (Cursor, Codex, …) should work with the same command (`node <repo>/packages/mcp/dist/index.js`,
+Other MCP hosts (Cursor, Codex, …) should work with the same command (`node <repo>/packages/mcp/dist/index.mjs`,
 stdio). Only Claude Code has been tested so far.
+
+## Guardrails
+
+While recording, Refraction refuses to do harm, in code, whatever the agent asks for. Details in
+[ARCHITECTURE §2.3](docs/ARCHITECTURE.md) and [ADR-0020](docs/DECISIONS.md).
+
+- **Hosts:** `base_url` must be `localhost`, `127.0.0.1`, `::1`, `*.localhost`, `*.local` or
+  `*.test`. Add others with `guardrails.allowed_hosts` in `.refraction/config.yaml`, for dev or test
+  environments only.
+- **Network:** requests to payment, email, SMS and push providers are blocked, as are writes to
+  unknown hosts, `DELETE` requests and writes to destructive paths such as `/checkout`.
+- **Actions:** buttons and forms whose label or action looks risky ("Delete", "Pay", "Send",
+  "Hapus", "Bayar", …) are not clicked. The agent gets a `BLOCKED` message and is told to ask you.
+  There is no way to approve a risky step yet; that arrives with flow approval, so a flow that needs
+  such a button can't be recorded for now.
+- **Dialogs and downloads:** `confirm()` dialogs are dismissed, downloads are not accepted.
+
+`guardrails` and the rest of the config reject unknown keys, so a typo is an error, not a silently
+disabled safety setting. The repo's `examples/destructive-app` is a deliberately dangerous app with
+a request ledger; the test suite proves nothing forbidden reaches it.
 
 ## MCP tools (M0)
 

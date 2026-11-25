@@ -1,0 +1,13 @@
+{
+  "name": "@refraction/destructive-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A deliberately dangerous app used to test Refraction's guardrails. Every request that reaches it is recorded in a ledger.",
+  "exports": {
+    "./start": "./src/start.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

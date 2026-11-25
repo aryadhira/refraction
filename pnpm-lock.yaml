@@ -228,6 +228,8 @@ importers:
         specifier: 1.65.1
         version: 1.65.1
 
+  examples/destructive-app: {}
+
   packages/browser:
     dependencies:
       '@refraction/core':
@@ -240,6 +242,9 @@ importers:
       '@refraction/demo-app':
         specifier: workspace:*
         version: link:../../examples/demo-app
+      '@refraction/destructive-app':
+        specifier: workspace:*
+        version: link:../../examples/destructive-app
 
   packages/codegen:
     dependencies:

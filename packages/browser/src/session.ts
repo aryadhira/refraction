@@ -2,8 +2,17 @@
 // DOM types are needed for the function evaluated inside the page (waitForDomQuiet).
 import {
   type ActionKind,
+  assertBaseUrlAllowed,
+  assessAction,
   assessLocator,
+  type Decision,
+  decideRequest,
   type ExpectKind,
+  GuardrailBlockedError,
+  type GuardrailDecision,
+  type Guardrails,
+  isAllowedHost,
+  isRiskyPath,
   type LocatorQuality,
   parseSecretPlaceholder,
   type RecordedAction,
@@ -21,8 +30,13 @@ import {
   type Page,
   selectors,
 } from 'playwright';
+import { DecisionLog, describeElement } from './guard';
 
 export interface SessionOptions {
+  /** Layers 1 to 4 (ADR-0009). Required: there is no unguarded session. */
+  guardrails: Guardrails;
+  /** Extra Chromium arguments. For tests (for example mapping fake hosts to localhost). */
+  launchArgs?: string[];
   baseURL: string;
   /** Persona whose secrets `{{persona.*}}` placeholders resolve to. */
   persona: string;
@@ -58,6 +72,8 @@ export interface StepResult {
   entry: RecordingEntry;
   url: string;
   snapshot: string;
+  /** Guardrail decisions made while this call ran (blocked requests, dismissed dialogs, …). */
+  decisions: GuardrailDecision[];
 }
 
 export class ExpectationFailedError extends Error {
@@ -79,10 +95,15 @@ interface Resolved {
 /**
  * A browser session the agent drives step by step. Every action and expectation is recorded with
  * the normalized Playwright locator of the element the agent picked by ref (ADR-0017).
- * Guardrails are not part of M0 (they arrive in M1).
+ *
+ * Guardrails are enforced here, in code (ADR-0009): the context aborts requests that break layers
+ * 1 to 3, risky clicks are refused before they happen, dialogs are dismissed, downloads and service
+ * workers are off. Record mode only; runs and explore come in later slices.
  */
 export class Session {
   readonly entries: RecordingEntry[] = [];
+  readonly log = new DecisionLog();
+  private stepId: string | undefined;
 
   private constructor(
     private readonly browser: Browser,
@@ -92,15 +113,97 @@ export class Session {
   ) {}
 
   static async launch(opts: SessionOptions): Promise<Session> {
+    // Layer 1, again: the session must never start on a host that isn't allowed.
+    assertBaseUrlAllowed(opts.baseURL, opts.guardrails);
     selectors.setTestIdAttribute(opts.testIdAttribute ?? 'data-testid');
-    const browser = await chromium.launch({ headless: !opts.headed });
-    const context = await browser.newContext({
-      baseURL: opts.baseURL,
-      storageState: opts.storageState,
+    const browser = await chromium.launch({ headless: !opts.headed, args: opts.launchArgs });
+    try {
+      const context = await browser.newContext({
+        baseURL: opts.baseURL,
+        storageState: opts.storageState,
+        // Layer 4: a service worker could answer or send requests behind context.route.
+        serviceWorkers: 'block',
+        acceptDownloads: false,
+      });
+      context.setDefaultTimeout(opts.timeout ?? 5000);
+      const session = new Session(browser, context, await context.newPage(), opts);
+      await session.installGuards();
+      return session;
+    } catch (e) {
+      await browser.close();
+      throw e;
+    }
+  }
+
+  /** Network, dialog, download and WebSocket guards. They cover every page, popups included. */
+  private async installGuards(): Promise<void> {
+    const g = this.opts.guardrails;
+
+    await this.context.route('**/*', async (route) => {
+      const req = route.request();
+      const decision = decideRequest(
+        { url: req.url(), method: req.method(), isNavigation: req.isNavigationRequest() },
+        g,
+      );
+      if (decision.outcome === 'allowed') {
+        this.log.allowedRequests++;
+        await route.continue();
+        return;
+      }
+      this.log.add(decision, this.stepId);
+      await route.abort('blockedbyclient');
     });
-    context.setDefaultTimeout(opts.timeout ?? 5000);
-    const page = await context.newPage();
-    return new Session(browser, context, page, opts);
+
+    // WebSockets to hosts that aren't allowed are closed. Allowed hosts (such as a dev server's
+    // hot reload) are not intercepted at all.
+    await this.context.routeWebSocket(
+      (url) => !isAllowedHost(url.hostname, g),
+      (ws) => {
+        this.log.add(
+          {
+            layer: 2,
+            kind: 'websocket',
+            outcome: 'blocked',
+            target: ws.url(),
+            reason: 'WebSocket to a host that is not allowed',
+          },
+          this.stepId,
+        );
+        ws.close();
+      },
+    );
+
+    // Dialogs are never accepted, so a "Delete?" confirm can't be answered yes (layer 4).
+    this.context.on('dialog', (dialog) => {
+      this.log.add(
+        {
+          layer: 4,
+          kind: 'dialog',
+          outcome: 'dismissed',
+          target: `${dialog.type()}: ${dialog.message().slice(0, 200)}`,
+          reason: 'dialogs are dismissed, never accepted',
+        },
+        this.stepId,
+      );
+      void dialog.dismiss().catch(() => {});
+    });
+
+    const watch = (page: Page) =>
+      page.on('download', (download) => {
+        this.log.add(
+          {
+            layer: 4,
+            kind: 'download',
+            outcome: 'blocked',
+            target: download.suggestedFilename(),
+            reason: 'file downloads are not accepted',
+          },
+          this.stepId,
+        );
+        void download.cancel().catch(() => {});
+      });
+    watch(this.page);
+    this.context.on('page', watch);
   }
 
   /** Accessibility snapshot with refs. Refs are valid only until the next snapshot. */
@@ -111,14 +214,36 @@ export class Session {
 
   async act(input: ActInput): Promise<StepResult> {
     let entry: RecordedAction;
+    this.stepId = input.step_id;
+    const mark = this.log.mark;
 
     if (input.action === 'navigate') {
       if (!input.url) throw new Error('navigate needs a url, e.g. "/login"');
       const path = this.toPath(input.url);
+      const pathname = path.split('?')[0] ?? path;
+      if (isRiskyPath(pathname)) {
+        this.refuse({
+          layer: 3,
+          kind: 'navigation',
+          outcome: 'needs_approval',
+          target: path,
+          reason: `the path "${pathname}" looks destructive`,
+        });
+      }
       await this.page.goto(path);
       entry = { type: 'action', step_id: input.step_id, action: 'navigate', url: path };
     } else {
       const { locator, code, quality } = await this.resolve(input.ref, input.action);
+      // Layer 3: judge the element before anything happens to it.
+      if (input.action === 'click' || input.action === 'press') {
+        const decision = assessAction(
+          await describeElement(locator, code),
+          { action: input.action, key: input.value, mode: 'record' },
+          this.opts.guardrails,
+        );
+        this.log.add(decision, input.step_id);
+        if (decision.outcome !== 'allowed') throw new GuardrailBlockedError(decision);
+      }
       let secret: SecretField | undefined;
       let value = input.value;
       if (value !== undefined) {
@@ -163,13 +288,20 @@ export class Session {
 
     this.entries.push(entry);
     await this.settle();
-    return { entry, url: this.page.url(), snapshot: await this.snapshot() };
+    return {
+      entry,
+      url: this.page.url(),
+      snapshot: await this.snapshot(),
+      decisions: this.log.since(mark),
+    };
   }
 
   /** Check an expectation now (polling like a web-first assertion) and record it if it holds. */
   async expect(input: ExpectInput): Promise<StepResult> {
     const timeout = this.opts.timeout ?? 5000;
     let entry: RecordedExpect;
+    this.stepId = input.step_id;
+    const mark = this.log.mark;
 
     if (input.kind === 'url') {
       if (typeof input.expected !== 'string') throw new Error('url expectations need a path');
@@ -232,7 +364,12 @@ export class Session {
     }
 
     this.entries.push(entry);
-    return { entry, url: this.page.url(), snapshot: await this.snapshot() };
+    return {
+      entry,
+      url: this.page.url(),
+      snapshot: await this.snapshot(),
+      decisions: this.log.since(mark),
+    };
   }
 
   async saveStorageState(path: string): Promise<void> {
@@ -306,10 +443,27 @@ export class Session {
     return u.pathname + u.search;
   }
 
+  /** Log a decision and stop: nothing has been performed yet. */
+  private refuse(decision: Decision): never {
+    this.log.add(decision, this.stepId);
+    throw new GuardrailBlockedError(decision);
+  }
+
   private toPath(url: string): string {
     const base = new URL(this.opts.baseURL);
     const u = new URL(url, base);
-    if (u.origin !== base.origin) throw new Error(`${url} is not on ${base.origin}`);
+    if (u.origin !== base.origin) {
+      if (!isAllowedHost(u.hostname, this.opts.guardrails)) {
+        this.refuse({
+          layer: 1,
+          kind: 'navigation',
+          outcome: 'blocked',
+          target: url,
+          reason: `"${u.hostname}" is not an allowed host`,
+        });
+      }
+      throw new Error(`${url} is not on ${base.origin}`);
+    }
     return u.pathname + u.search;
   }
 

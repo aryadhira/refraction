@@ -16,7 +16,27 @@ export const BrowserConfigSchema = z.object({
   test_id_attribute: z.string().min(1).default('data-testid'),
 });
 
-export const ConfigSchema = z.object({
+/**
+ * Guardrail settings (ADR-0009). Only the user can loosen guardrails, through this file. The
+ * object is strict: a typo must not silently drop a safety setting.
+ */
+export const GuardrailsConfigSchema = z.strictObject({
+  /** Hosts allowed besides localhost, 127.0.0.1, ::1, *.localhost, *.local and *.test. */
+  allowed_hosts: z.array(z.string().min(1)).default([]),
+  /** Extra words that make a button or form risky (added to the built-in English/Indonesian list). */
+  extra_risky_keywords: z.array(z.string().min(1)).default([]),
+  /** Hosts exempt from the network rules (for example a sandbox payment API). */
+  network_allow: z.array(z.string().min(1)).default([]),
+});
+
+/** Limits for `refraction_explore` (layer 4). */
+export const ExploreConfigSchema = z.strictObject({
+  max_pages: z.number().int().min(1).max(200).default(30),
+  max_depth: z.number().int().min(0).max(10).default(4),
+  max_seconds: z.number().int().min(10).max(3600).default(300),
+});
+
+export const ConfigSchema = z.strictObject({
   version: z.literal(1),
   project: z.string().min(1),
   base_url: z.url(),
@@ -24,7 +44,11 @@ export const ConfigSchema = z.object({
     .record(PersonaNameSchema, PersonaSchema)
     .refine((p) => Object.keys(p).length > 0, 'define at least one persona'),
   browser: BrowserConfigSchema.prefault({}),
+  guardrails: GuardrailsConfigSchema.prefault({}),
+  explore: ExploreConfigSchema.prefault({}),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
 export type BrowserConfig = z.infer<typeof BrowserConfigSchema>;
+export type GuardrailsConfig = z.infer<typeof GuardrailsConfigSchema>;
+export type ExploreConfig = z.infer<typeof ExploreConfigSchema>;

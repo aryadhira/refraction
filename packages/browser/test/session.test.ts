@@ -1,3 +1,4 @@
+import { defaultGuardrails } from '@refraction/core';
 import { startDemoApp } from '@refraction/demo-app/start';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildRecording, findRef, Session } from '../src';
@@ -13,7 +14,12 @@ describe('Session against the demo app', () => {
 
   beforeAll(async () => {
     demo = await startDemoApp(5198);
-    session = await Session.launch({ baseURL: demo.url, persona: 'admin', env });
+    session = await Session.launch({
+      baseURL: demo.url,
+      persona: 'admin',
+      env,
+      guardrails: defaultGuardrails(),
+    });
   }, 60_000);
 
   afterAll(async () => {

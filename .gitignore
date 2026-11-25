@@ -38,3 +38,6 @@ examples/**/.refraction/runs/
 examples/**/tests/refraction/.results/
 examples/**/.refraction-e2e/
 !.env.refraction.example
+
+# Tool output artifacts
+.vitest/

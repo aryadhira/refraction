@@ -26,6 +26,7 @@
 | ADR-0017 | Locators come from Playwright AI-snapshot refs and normalize() (refines ADR-0005) | Accepted | 2026-11-22 |
 | ADR-0018 | Personas log in through recorded login setup flows (refines ADR-0007)             | Accepted | 2026-11-22 |
 | ADR-0019 | Prefer role locators over text-based normalize() results (refines ADR-0017) | Accepted | 2026-11-22 |
+| ADR-0020 | Guardrail scope: network rules for unknown hosts, keyword scope, dialogs, strict config (refines ADR-0009) | Accepted | 2026-11-24 |
 
 ## Log
 
@@ -513,6 +514,68 @@ An extra `count()` and element comparison per text-based locator. Generated spec
 page has one such element; the "exactly one" check at record time and replay catches cases where
 that stops being true.
 
+### ADR-0020: Guardrail scope: network rules for unknown hosts, keyword scope, dialogs, strict config (refines ADR-0009)
+
+- **Date:** 2026-11-24
+- **Status:** Accepted
+- **Source:** plan 00002 (analysis 00003)
+
+**Context**
+ADR-0009 fixed four guardrail layers but left the rules open to interpretation. Building them in M1
+slice 1 raised four questions. A blocklist of known payment and email hosts doesn't stop a request to
+a provider we haven't listed. A keyword filter applied to every click flags harmless navigation such
+as a "Payments" link. Playwright silently dismisses `confirm()` dialogs when nothing handles them,
+which hides what the app tried to do. And a typo in a guardrail setting must never disable it
+silently. M0 also had no guardrail at all (the demo app's "Send invoice" button would have called
+SendGrid).
+
+**Decision**
+1. **Network, two rules.** Requests to the seed blocklist of payment, email, SMS and push providers
+   are aborted for every method. In addition, any request that is not GET, HEAD or OPTIONS to a host
+   that is not allowed is aborted, so an unknown provider or webhook can't be reached. GETs to other
+   hosts pass (fonts, CDNs). `DELETE`, and writes to risky paths (`delete`, `destroy`, `remove`,
+   `purge`, `pay`, `payment(s)`, `checkout`, `purchase`, `transfer`, `withdraw`, `unsubscribe`),
+   are aborted on any host. `guardrails.network_allow` exempts a host from the host rules only.
+2. **Action filter scope.** Risky keywords (English and Indonesian, whole words with plural and
+   "-ing" forms) apply to buttons, submit and button inputs, menu items, and anything that submits a
+   form (including its action path). Pressing Enter in a field is judged as submitting its form.
+   **Links** are judged only by host and risky URL path, never by their text.
+3. **Dialogs are always dismissed** and reported to the agent. Accepting a dialog needs a recorded,
+   user-approved step (later slice).
+4. **Fail closed until approval exists.** A risky action in record mode is refused
+   (`needs_approval`) and Refraction does not perform it. Approval is not part of any tool input
+   the agent controls; the user-controlled path arrives with flow files.
+5. **Strict config.** The root config, `guardrails` and `explore` reject unknown keys.
+6. **Other limits.** Service workers are blocked, downloads are not accepted, WebSockets to hosts
+   that are not allowed are closed, popups share the context and so the same rules.
+7. **Explore** skips logout links and risky GET paths, and never clicks risky elements (built in a
+   later slice; the engine returns `skipped` now).
+
+**Alternatives considered**
+
+1. Blocklist only, as in ADR-0009: rejected; it can't stop an unlisted provider.
+2. Allow-list every request host: rejected; it breaks pages that load fonts, CDNs and analytics.
+3. Keyword filter on all clicks, links included: rejected; false positives on navigation make the
+   product unusable, and a link can only do harm through its URL, which we check.
+4. Let the agent pass `approved_risky_steps` inline: rejected; the agent could approve its own risky
+   steps.
+5. Accept `confirm()` dialogs during recording: rejected for now; it would perform a destructive
+   action the filter never saw.
+
+**Consequences**
+- A user whose real flow includes a risky-looking button can't record it until flow approval
+  exists (slice 2). This is deliberate: the safe default comes first.
+- A destructive same-origin write with a harmless label and path (a "Save" button posting to
+  `/api/x`) can't be recognised by name. The user's review of each flow is the control, and the
+  request rules still catch `DELETE`, risky paths and unknown hosts.
+- Blocked navigations leave the page on a browser error page; the agent recovers by navigating.
+- PWAs that need a service worker don't work under Refraction in v1.
+- Tests use a destructive-action test app with a request ledger, plus a control test with no
+  guardrails that proves the ledger sees every leak. The fake hosts it uses must not be on
+  Chromium's HSTS preload list.
+- Layers 1 to 4 apply to record mode now. Run mode (generated fixture) and explore mode follow in
+  later M1 slices; until then `refraction_run` executes plain Playwright.
+
 ## Revision history
 
 | Date       | Change                                                                                  | Ref             |
@@ -521,3 +584,4 @@ that stops being true.
 | 2026-11-22 | Added ADR-0013 (brand identity)                                                         | changelog 00002 |
 | 2026-11-22 | Added ADR-0014 … ADR-0018 (Node policy, toolchain, MCP SDK v2, locators, persona login) | analysis 00002  |
 | 2026-11-22 | Added ADR-0019 (role locators preferred over text-based normalize() results) | plan 00001 |
+| 2026-11-24 | Added ADR-0020 (guardrail scope refinements) | plan 00002 |
