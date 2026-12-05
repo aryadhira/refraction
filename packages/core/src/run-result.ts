@@ -114,8 +114,8 @@ export type ResetResult = z.infer<typeof ResetResultSchema>;
 export const RunRecordSchema = z.object({
   version: z.literal(1),
   run_id: z.string(),
-  /** `run`: refraction_run. `record`: the replay that ends a recording. */
-  trigger: z.enum(['run', 'record']),
+  /** `run`: refraction_run. `record`: the replay that ends a recording. `check`: a login check. */
+  trigger: z.enum(['run', 'record', 'check']),
   started_at: z.string(),
   duration_ms: z.number(),
   base_url: z.string(),

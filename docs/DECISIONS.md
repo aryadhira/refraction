@@ -34,6 +34,7 @@
 | ADR-0025 | Run-mode guard: in-page action check by approved target, network check in Node (refines ADR-0020, ADR-0021, ADR-0023) | Accepted | 2026-11-25 |
 | ADR-0026 | Classification rules, evidence and the `unknown` class (refines ARCHITECTURE §2.5) | Accepted | 2026-11-25 |
 | ADR-0027 | The reset command, the static HTML report and run retention (refines ADR-0007, ADR-0024) | Accepted | 2026-11-25 |
+| ADR-0028 | Onboarding: what init writes, credentials never in chat or tool results, the agent rule block (refines ADR-0006, ADR-0007) | Accepted | 2026-12-05 |
 
 ## Log
 
@@ -879,6 +880,64 @@ needed something a person can open, and each run leaves a folder that nothing re
 - The fixture's reset uses `spawnSync` and stops only the shell on timeout, not its children.
 - A report that is regenerated later reflects the flow names and steps as they are then.
 
+### ADR-0028: Onboarding: what init writes, credentials never in chat or tool results, the agent rule block (refines ADR-0006, ADR-0007)
+
+- **Date:** 2026-12-05
+- **Status:** Accepted
+- **Source:** plan 00006 (analysis 00007)
+
+**Context**
+The first thing a new user does is set the project up, through their coding agent. Setup touches the
+user's repo, their dependencies, their test users' credentials and the instruction file their agent
+reads every session. Doing too much (installs, overwriting files, asking for passwords in chat) would
+be unsafe; doing too little leaves setup as manual as it was.
+
+**Decision**
+1. **`refraction_init` detects and writes, nothing else.** It detects the framework, package manager
+   and dev script from `package.json` and decides `base_url` by probing which candidate URL answers
+   (several answering: it asks; `base_url` input always wins; a host that is not allowed is refused).
+   It writes only inside the project: `.refraction/config.yaml` (commented), the `.gitignore` lines
+   (before `.env.refraction` exists), an `.env.refraction` with **empty** values (mode 600), and a
+   draft `_login.<persona>` flow per persona. It **creates or appends, never overwrites**, and a second
+   run changes nothing. It never installs packages, downloads browsers or starts the dev server: it
+   returns the exact commands for the project's package manager.
+2. **Credentials never pass through the agent.** The user fills `.env.refraction` themselves. Tools
+   report only whether each variable is set. **Every tool result is kept free of credential values:**
+   Playwright's AI snapshot shows the value of text and password fields, so the session redacts the
+   persona's username and password from every snapshot and error message before it leaves
+   (`[redacted secret]`). Prompts and the rule tell the agent never to ask for or type them.
+3. **`refraction_check_env` is the onboarding contract.** It checks, in the order a new user hits them:
+   config, allowed host, dev server, `@playwright/test` (from the project's own `node_modules`, at
+   least 1.48), Chromium for Refraction's Playwright (recording) and for the project's (runs),
+   credentials set per persona, and the login flow's status; `try_login` really signs in. It returns
+   `ready`, the blockers in order with the exact fix for each, and a `next_step`. A missing browser
+   in a run is classified `env`.
+4. **The agent rule** is a fixed, versioned block between `<!-- refraction:start vN -->` and
+   `<!-- refraction:end -->` in `CLAUDE.md`, `AGENTS.md` or `.cursor/rules/refraction.mdc` (a new
+   `.mdc` gets `alwaysApply: true` frontmatter). It is written only when asked, into the target named
+   or the single existing rule file; it is replaced in place when its version changes; nothing outside
+   the markers is touched; broken markers are refused.
+5. **Prompts** `setup` and `verify-feature` script the agent through onboarding and through checking a
+   change; every argument is optional because hosts pass prompt arguments differently.
+
+**Alternatives considered**
+
+1. `init` installs `@playwright/test` and the browser: rejected; it edits `package.json` and downloads
+   code without the user's own permission prompt.
+2. Ask for test-user credentials in chat and write them for the user: rejected; they would reach the
+   model provider and transcripts.
+3. Create all three rule files: rejected; clutters repos with files for tools the user doesn't use.
+4. `require.resolve` to find the project's Playwright: rejected; Node also searches `NODE_PATH` (pnpm
+   sets it for scripts), which found Refraction's own copy instead of the project's.
+
+**Consequences**
+- The redaction fixes a leak that existed since M0: before it, the snapshot after typing the password
+  carried the password to the agent. Tests now search every tool output for the credentials.
+- Values shorter than four characters are redacted only where a snapshot shows a field's value.
+- Traces of runs (local evidence) still contain filled values; uploading evidence (M3) must deal with
+  that.
+- Detection is a heuristic; the probe and the `base_url` input decide.
+
 ## Revision history
 
 | Date       | Change                                                                                  | Ref             |
@@ -891,3 +950,4 @@ needed something a person can open, and each run leaves a folder that nothing re
 | 2026-11-25 | Added ADR-0021 (approval), ADR-0022 (flow files), ADR-0023 (approved dialogs) | plan 00003 |
 | 2026-11-25 | Added ADR-0024 (generated support file), ADR-0025 (run-mode guard), ADR-0026 (classification) | plan 00004 |
 | 2026-11-25 | Added ADR-0027 (reset command, HTML report, run retention) | plan 00005 |
+| 2026-12-05 | Added ADR-0028 (onboarding, credentials out of chat and tool results, agent rule block) | plan 00006 |

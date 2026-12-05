@@ -55,7 +55,7 @@ export interface ExecuteOptions {
   /** Flows to run (their specs). Login flows run automatically before them. */
   flows: FlowFile[];
   repeatEach?: number;
-  trigger: 'run' | 'record';
+  trigger: 'run' | 'record' | 'check';
 }
 
 export interface ExecutedRun {

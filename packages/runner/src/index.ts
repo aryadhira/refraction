@@ -2,6 +2,7 @@ export * from './classify-run';
 export * from './evidence';
 export * from './html-report';
 export * from './preflight';
+export * from './project-package';
 export * from './prune';
 export * from './report';
 export * from './report-files';

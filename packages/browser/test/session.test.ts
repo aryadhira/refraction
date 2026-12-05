@@ -1,7 +1,7 @@
 import { defaultGuardrails, type RecordedAction } from '@refraction/core';
 import { startDemoApp } from '@refraction/demo-app/start';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildRecording, findRef, Session } from '../src';
+import { buildRecording, findRef, REDACTED, redactSecrets, Session } from '../src';
 
 const env = {
   REFRACTION_ADMIN_USERNAME: 'admin@demo.test',
@@ -41,6 +41,13 @@ describe('Session against the demo app', () => {
       ref: findRef(r.snapshot, 'textbox', 'Password'),
       value: '{{persona.password}}',
     });
+    // The snapshot goes to the agent's model: it must not carry the credentials, although Playwright's
+    // AI snapshot shows the value of both fields (ADR-0007).
+    expect(r.snapshot).not.toContain('admin-pass-123');
+    expect(r.snapshot).not.toContain('admin@demo.test');
+    expect(r.snapshot).toContain(`textbox "Password" [active] [ref=`);
+    expect(r.snapshot).toContain(REDACTED);
+    expect(await session.snapshot()).not.toContain('admin-pass-123');
     r = await session.act({
       step_id: 's3',
       action: 'click',
@@ -95,4 +102,31 @@ describe('Session against the demo app', () => {
       }),
     ).rejects.toThrow(/does not contain/);
   }, 30_000);
+});
+
+describe('redactSecrets', () => {
+  it('replaces long values everywhere, longest first', () => {
+    expect(
+      redactSecrets('user admin@demo.test with pass s3cretpw, again s3cretpw', [
+        's3cretpw',
+        'admin@demo.test',
+      ]),
+    ).toBe(`user ${REDACTED} with pass ${REDACTED}, again ${REDACTED}`);
+    // A password that is part of the username does not leave a fragment behind.
+    expect(redactSecrets('login: pass@pass.dev', ['pass', 'pass@pass.dev'])).toBe(
+      `login: ${REDACTED}`,
+    );
+  });
+
+  it('replaces a short value only where a snapshot shows a field value', () => {
+    const snap = '- textbox "PIN": 123\n- text: Order 1234 costs 123 dollars';
+    expect(redactSecrets(snap, ['123'])).toBe(
+      `- textbox "PIN": ${REDACTED}\n- text: Order 1234 costs 123 dollars`,
+    );
+  });
+
+  it('leaves text alone when there is nothing to redact', () => {
+    expect(redactSecrets('nothing here', [])).toBe('nothing here');
+    expect(redactSecrets('nothing here', [''])).toBe('nothing here');
+  });
 });

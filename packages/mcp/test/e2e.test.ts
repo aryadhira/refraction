@@ -25,10 +25,13 @@ type ToolResult = { data: Record<string, unknown>; snapshot: string };
 describe('M0 record → codegen → replay through MCP', () => {
   let demo: Awaited<ReturnType<typeof startDemoApp>>;
   let client: Client;
+  /** Everything the server returned, to check that no credential ever comes back. */
+  let outputs = '';
 
   async function call(name: string, args: Record<string, unknown> = {}): Promise<ToolResult> {
     const res = await client.callTool({ name, arguments: args });
     const texts = (res.content as { type: string; text: string }[]).map((c) => c.text);
+    outputs += `${texts.join('\n')}\n`;
     if (res.isError) throw new Error(`${name} failed: ${texts.join('\n')}`);
     return {
       data: JSON.parse(texts[0] ?? '{}'),
@@ -100,12 +103,14 @@ describe('M0 record → codegen → replay through MCP', () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'refraction_act',
+      'refraction_check_env',
       'refraction_expect',
       'refraction_flow_approve',
       'refraction_flow_delete',
       'refraction_flow_get',
       'refraction_flow_list',
       'refraction_flow_save',
+      'refraction_init',
       'refraction_record_abort',
       'refraction_record_finish',
       'refraction_record_start',
@@ -168,6 +173,9 @@ describe('M0 record → codegen → replay through MCP', () => {
 
     const done = await call('refraction_record_finish');
     expect(done.data.replay).toMatchObject({ ok: true, class: 'passed' });
+    // Snapshots show field values; the credentials must not reach the agent (ADR-0007).
+    expect(outputs).not.toContain(SECRETS.REFRACTION_ADMIN_PASSWORD);
+    expect(outputs).not.toContain(SECRETS.REFRACTION_ADMIN_USERNAME);
   }, 120_000);
 
   it('records "create invoice" and replays it', async () => {

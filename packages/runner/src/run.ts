@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { PATHS } from '@refraction/codegen';
 import type { Evidence, ResetResult } from '@refraction/core';
 import { readEvidence } from './evidence';
 import { preflight as checkApp, type PreflightResult } from './preflight';
+import { findProjectPackage } from './project-package';
 import { type JsonReport, parseReport, type RawAttempt, type RawTest } from './report';
 import { describeResetFailure, runReset } from './reset';
 
@@ -73,8 +73,12 @@ export interface RunOutcome {
  * @playwright/test instance the generated specs import.
  */
 export function resolvePlaywrightCli(projectDir: string): string {
-  const require = createRequire(join(projectDir, 'package.json'));
-  const pkg = require.resolve('@playwright/test/package.json');
+  const pkg = findProjectPackage(projectDir, '@playwright/test');
+  if (!pkg) {
+    throw new Error(
+      '@playwright/test is not installed in this project. Install it (refraction_check_env gives the exact command).',
+    );
+  }
   return join(dirname(pkg), 'cli.js');
 }
 

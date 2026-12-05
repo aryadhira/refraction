@@ -40,6 +40,8 @@ const CONNECTION =
 const MISSING_SECRET = /Missing secret/;
 /** The generated fixture's message when the reset before a retry or repetition fails. */
 export const RESET_FAILED = /Refraction reset command failed/;
+/** Playwright's error when the browser for its version was never downloaded. */
+const MISSING_BROWSER = /Executable doesn't exist/;
 /** `locator.click:`, `page.goto:`, `frame.fill:` and so on: an action, as opposed to an expectation. */
 const ACTION_ERROR = /^(?:\w*Error: )?(?:page|locator|frame|elementHandle)\.(\w+):/;
 const EXPECT_ERROR = /^(?:\w*Error: )?expect(?:\.\w+)?\(/;
@@ -150,6 +152,14 @@ export function classifyTest(input: ClassifyInput): Classification {
   }
 
   // 2. Not a test result: the environment.
+  if (MISSING_BROWSER.test(error)) {
+    return done({
+      class: 'env',
+      reason:
+        "The browser for the project's Playwright version is not downloaded. Run `npx playwright install chromium` in the project (refraction_check_env gives the exact command).",
+      ...stepRef,
+    });
+  }
   if (MISSING_SECRET.test(error)) {
     return done({
       class: 'env',

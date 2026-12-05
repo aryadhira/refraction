@@ -1,10 +1,11 @@
 # Refraction — Architecture
 
 > Source of truth for components, data flow, formats, data model and tech stack. Read at the start
-> of every session. Status: **M0 implemented** (record → codegen → replay). M1 slices 1 to 3 added
-> guardrails in record and run mode (§2.3), flow files with approval (§2.1, §2.2), and a guarded,
-> classified run path with reset, a report and retention (§2.5). The rest of this document is
-> designed but not yet built (explore, healing, sync, API, web).
+> of every session. Status: **M0 implemented** (record → codegen → replay). M1 slices 1 to 4a added
+> guardrails in record and run mode (§2.3), flow files with approval (§2.1, §2.2), a guarded, classified
+> run path with reset, a report and retention (§2.5), and onboarding (`init`, `check_env`, prompts, the
+> agent rule; §2.2). The rest of this document is designed but not yet built (explore, healing, sync,
+> API, web).
 
 ## 1. Overview
 
@@ -105,8 +106,8 @@ Each tool returns structured JSON plus a short `next_step` hint. Each descriptio
 
 | Tool                   | Purpose                                    | Key inputs                          | Output                                                               |
 | ---------------------- | ------------------------------------------ | ----------------------------------- | -------------------------------------------------------------------- |
-| `refraction_init`      | Set up the project                         | `base_url?`, `add_agent_rule: bool` | Detected framework, files created, next steps                        |
-| `refraction_check_env` | Check the dev server and personas          | `persona?`                          | Reachable yes/no, login result per persona, guardrail config summary |
+| `refraction_init`      | Set up the project: detect, then create or append files (never overwrite, install or start anything) | `base_url?`, `personas?`, `add_agent_rule?`, `agent_rule_target?` | Detected project, `base_url`, files and what happened to each, next steps (or `needs_input`)                        |
+| `refraction_check_env` | Check everything needed to record and run, in order | `persona?`, `try_login?`            | `ready`, ordered blockers with fixes, checks, credentials set or not per persona (never values), login result; guardrail config summary |
 | `refraction_reset`     | Run the project's `reset_command` now (it also runs before every run and recording) | none: the command comes from the config only | Command, exit status and the end of its output |
 
 **Exploration**
@@ -146,22 +147,35 @@ Each tool returns structured JSON plus a short `next_step` hint. Each descriptio
 | `refraction_report`  | The local HTML report of a run (latest by default); never opens a browser | `run_id?`                                                           | File path and `file://` link                                              |
 | `refraction_sync`    | Upload a run to the portal (opt-in)        | `run_id`, `include_evidence: bool`                                  | Portal URL                                                                |
 
-**MCP prompts:** `refraction/setup` (guided setup), `refraction/propose-flows` (turn explore output
-plus code into good flows: critical paths first, expected outcomes from code, plain language),
-`refraction/verify-feature` (after finishing a feature: choose affected flows, run, fix or report).
+**MCP prompts** (all arguments optional; Claude Code lists them as slash commands): `setup` (guided
+onboarding: test users, credentials filled in by the user, `check_env`, approving and recording each
+login, the agent rule), `verify-feature` (after a change: run the affected flows and act on each class),
+and `propose-flows` (planned with `explore`: turn the site map plus the code into draft flows).
 
-**Agent rule** (written by `init` with consent into `CLAUDE.md`, `AGENTS.md` or
-`.cursor/rules/refraction.md`; ADR-0006):
+**Onboarding (ADR-0028).** `refraction_init` detects the framework, package manager and dev script
+from `package.json` and probes which candidate URL answers. It writes, only in the project and only by
+creating or appending: `.refraction/config.yaml` (commented), `.gitignore` lines (before the env file
+exists), `.env.refraction` with empty values, and a draft `_login.<persona>` flow per persona. It never
+installs, downloads or starts anything; it returns the commands. `refraction_check_env` then lists
+what is missing in order (config, allowed host, dev server, `@playwright/test` ≥ 1.48 found in the
+project's own `node_modules`, Chromium for both Playwright copies, credentials set per persona, login
+flow status, optionally a real login). **Credentials never pass through the agent:** the user fills
+`.env.refraction`, tools report only whether a variable is set, and the session redacts the persona's
+username and password from every snapshot and error message (Playwright's AI snapshot shows field
+values).
+
+**Agent rule** (written by `init` only when asked, into `CLAUDE.md`, `AGENTS.md` or
+`.cursor/rules/refraction.mdc` with `alwaysApply: true`; ADR-0006, ADR-0028). It lives between
+`<!-- refraction:start v1 -->` and `<!-- refraction:end -->`, is replaced in place when its version
+changes, and nothing outside the markers is touched:
 
 ```md
-## Refraction
+## Refraction (UI tests)
 
-- After you finish implementing or changing a feature, call `refraction_run` for the
-  affected flows (or all active flows if unsure) BEFORE telling the user you are done.
-- If a flow fails with `bug`, fix the app and re-run. If it fails with `outdated`,
-  propose `refraction_heal` and ask the user. Never edit expectations without asking.
-- Never call `refraction_flow_approve` without the user's explicit confirmation.
-- When you add a new user-facing feature, propose a new flow for it.
+- After you implement or change a user-facing feature, run `refraction_run` for the affected flows (all active flows if unsure) before you tell the user you are done.
+- Follow each flow's `next_step`: `bug` → fix the app and run again; `outdated` → record the flow again; `env` → tell the user; `guardrail_blocked` → ask the user. Never change a flow's expectations to make it pass without asking.
+- Never call `refraction_flow_approve` without the user's explicit confirmation. Never ask for or type passwords: the user fills in `.env.refraction`.
+- When you add a user-facing feature, propose a flow for it with `refraction_flow_save` and show it to the user.
 ```
 
 ### 2.3 Guardrail engine (`packages/core`, enforced in `packages/browser`)
@@ -578,3 +592,4 @@ refraction/
 | 2026-11-25 | §2.1 lifecycle with approval hash and the stale rule; §2.2 flow tools; §2.3 approved risky steps and dialogs; §3.1 flow file without `spec`, with the `approval` block and what a recording keeps | plan 00003, ADR-0021 … ADR-0023 |
 | 2026-11-25 | §2.3 run mode; §2.5 generated support file, regeneration, evidence, run folder and the classification rules (with `unknown`); §3.1 file tree and `run` config | plan 00004, ADR-0024 … ADR-0026 |
 | 2026-11-25 | §2.2 `refraction_reset` and `refraction_report` as built; §2.5 reset, report and retention; §3.1 `reset_command` and `run.keep_runs` | plan 00005, ADR-0027 |
+| 2026-12-05 | §2.2 onboarding as built: `init` and `check_env` inputs and outputs, prompts `setup` and `verify-feature`, credential redaction, the agent rule block and its current text, `.mdc` for Cursor | plan 00006, ADR-0028 |

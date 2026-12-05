@@ -397,3 +397,21 @@ describe('classifyTest: a failed reset', () => {
     expect(c.class).toBe('env');
   });
 });
+
+describe('classifyTest: a missing browser', () => {
+  it('env, with the command that fixes it', () => {
+    const message = `Error: browserType.launch: Executable doesn't exist at /Users/x/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome
+╔═════════════════════════════════════════════════════════════════════════╗
+║ Looks like Playwright Test or Playwright was just installed or updated. ║
+║ Please run the following command to download new browsers:              ║
+║     npx playwright install                                              ║
+╚═════════════════════════════════════════════════════════════════════════╝`;
+    const c = classifyTest({
+      project: 'setup',
+      status: 'failed',
+      attempts: [{ status: 'failed', error: message, steps: [] }],
+    });
+    expect(c.class).toBe('env');
+    expect(c.reason).toMatch(/not downloaded.*npx playwright install chromium/);
+  });
+});

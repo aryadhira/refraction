@@ -16,8 +16,8 @@
 > **Status: early (M1 in progress).** The record → generate → replay loop works and is tested end
 > to end. **Recording and running are guarded** (see [Guardrails](#guardrails)), flows are files you
 > approve (see [Flows and approval](#flows-and-approval)), and every run says what kind of failure
-> it found (see [What a run tells you](#what-a-run-tells-you)), with an HTML report to open. App
-> exploration, `init` and the web portal are **not built yet** (see the
+> it found (see [What a run tells you](#what-a-run-tells-you)), with an HTML report to open, and
+> `init` and `check_env` set a project up. App exploration and the web portal are **not built yet** (see the
 > [roadmap](docs/PROJECT_PLAN.md#6-milestones)). Use dev or test environments only. Never point
 > Refraction at a production app.
 
@@ -94,7 +94,7 @@ pnpm test
 ```
 This builds the MCP server (`packages/mcp/dist/index.mjs`) and runs all tests. The tests include an
 end-to-end check that records two flows on the demo app through the MCP server and replays them
-**10 times**. Expect all tests to pass (about 300 at the time of writing; the end-to-end ones take a few minutes).
+**10 times**. Expect all tests to pass (about 430 at the time of writing; the end-to-end ones take a few minutes).
 
 ## Try it with Claude Code
 
@@ -150,32 +150,38 @@ You can also run the generated tests directly:
 npx playwright test --config tests/refraction/playwright.config.ts
 ```
 
-## Using Refraction in your own app (early)
+## Using Refraction in your own app
 
-M0 has no `init` command yet, so set it up by hand:
+Register the MCP server from your app's folder (step 3 above), start your dev server, and ask your
+agent:
 
-1. Install Playwright's test runner in your app: `npm i -D @playwright/test`.
-2. Create `.refraction/config.yaml`:
-   ```yaml
-   version: 1
-   project: my-app
-   base_url: http://localhost:3000   # your dev server
-   personas:
-     admin:
-       description: A ready test user with admin rights
-   browser:
-     headed_record: true
-     test_id_attribute: data-testid
-   ```
-3. Create `.env.refraction` (and add it to `.gitignore`) with your **test** users:
-   ```
-   REFRACTION_ADMIN_USERNAME=test-admin@example.com
-   REFRACTION_ADMIN_PASSWORD=...
-   ```
-   Use dedicated test accounts with no 2FA or CAPTCHA, never your own login.
-4. Register the MCP server from your app's folder (step 3 above), start your dev server, and ask
-   your agent to propose the persona's login flow first, then your other flows. You approve each
-   flow before it is recorded.
+> Set up Refraction for this app.
+
+or pick the **`setup`** prompt (Claude Code lists it among the slash commands, as
+`/mcp__refraction__setup` or similar). The agent then:
+
+1. asks you which test users your flows need (for example `admin` and `member`), and calls
+   `refraction_init`. It detects your framework and dev server and writes `.refraction/config.yaml`,
+   the `.gitignore` lines, an **empty** `.env.refraction` and a draft login flow per test user. It
+   never overwrites a file and never installs anything; it tells you the commands to run instead
+   (for example `npm install --save-dev @playwright/test` and `npx playwright install chromium`).
+2. asks **you** to fill in `.env.refraction` with test accounts (no 2FA or CAPTCHA, never your own
+   login). Don't paste passwords into the chat: Refraction never needs them there, tools only report
+   whether each one is set, and it removes them from every page snapshot it shows the agent.
+3. calls `refraction_check_env`, which lists what is still missing, in order, with the fix for each
+   (dev server, Playwright, browsers, credentials, the login flow).
+4. shows you each login flow to approve, records it, and checks that it really signs in.
+5. offers the **agent rule**: a short block in `CLAUDE.md`, `AGENTS.md` or
+   `.cursor/rules/refraction.mdc` that makes the agent re-run the affected flows after every feature.
+   It is written only if you say so, and only between its own markers.
+
+After a change, the **`verify-feature`** prompt runs the affected flows and tells the agent what to do
+with each result.
+
+If you'd rather set it up by hand: install `@playwright/test`, create `.refraction/config.yaml` (see
+[ARCHITECTURE §3.1](docs/ARCHITECTURE.md)), create `.env.refraction` with
+`REFRACTION_<NAME>_USERNAME` and `REFRACTION_<NAME>_PASSWORD` (and gitignore it), then record the
+login flow `_login.<name>` first.
 
 Other MCP hosts (Cursor, Codex, …) should work with the same command (`node <repo>/packages/mcp/dist/index.mjs`,
 stdio). Only Claude Code has been tested so far.
@@ -270,6 +276,8 @@ to someone. Ask your agent for it with `refraction_report`. Refraction keeps the
 
 | Tool | What it does |
 |---|---|
+| `refraction_init` | Sets the project up: detects the dev server, writes the config, an empty `.env.refraction`, `.gitignore` lines and draft login flows; the agent rule on request. |
+| `refraction_check_env` | Lists what is still missing to record and run, in order, with the fix for each. |
 | `refraction_flow_save` | Creates or updates a flow as a draft. Status and approval can't be set here. |
 | `refraction_flow_list` | Lists flows with the status that counts, and why if a flow was edited after approval. |
 | `refraction_flow_get` | One flow: steps, status, approval, whether it has a recording. |

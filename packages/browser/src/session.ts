@@ -114,6 +114,7 @@ export class Session {
   readonly riskyActions: RiskyAction[] = [];
   private stepId: string | undefined;
   private readonly approvedSteps: ReadonlySet<string>;
+  private readonly secrets: string[];
   /** The element each approved step was used on: a step is one user action. */
   private readonly riskyTargets = new Map<string, string>();
   /** Set while an approved risky action runs: the first dialog it opens is accepted. */
@@ -126,6 +127,15 @@ export class Session {
     private readonly opts: SessionOptions,
   ) {
     this.approvedSteps = new Set(opts.approvedRiskySteps ?? []);
+    // The values to keep out of everything the session returns: the persona's own credentials.
+    this.secrets = (['username', 'password'] as const).flatMap((field) => {
+      try {
+        const value = resolveSecret(opts.persona, field, opts.env);
+        return value ? [value] : [];
+      } catch {
+        return [];
+      }
+    });
   }
 
   static async launch(opts: SessionOptions): Promise<Session> {
@@ -247,13 +257,42 @@ export class Session {
     this.context.on('page', watch);
   }
 
-  /** Accessibility snapshot with refs. Refs are valid only until the next snapshot. */
+  /**
+   * Accessibility snapshot with refs. Refs are valid only until the next snapshot. Playwright's AI
+   * snapshot shows the value of text fields, password fields included, so the persona's credentials
+   * are redacted before the snapshot leaves the session (ADR-0007): it goes to the agent's model.
+   */
   async snapshot(ref?: string): Promise<string> {
-    if (ref) return this.page.getByRef(ref).ariaSnapshot({ mode: 'ai' });
-    return this.page.ariaSnapshot({ mode: 'ai' });
+    const raw = ref
+      ? await this.page.getByRef(ref).ariaSnapshot({ mode: 'ai' })
+      : await this.page.ariaSnapshot({ mode: 'ai' });
+    return this.redact(raw);
   }
 
-  async act(input: ActInput): Promise<StepResult> {
+  /** Remove the persona's credential values from text that leaves the session. */
+  redact(text: string): string {
+    return redactSecrets(text, this.secrets);
+  }
+
+  /** Run a step and keep credential values out of any error message it throws. */
+  private async guardSecrets<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (e) {
+      if (e instanceof Error) e.message = this.redact(e.message);
+      throw e;
+    }
+  }
+
+  act(input: ActInput): Promise<StepResult> {
+    return this.guardSecrets(() => this.performAct(input));
+  }
+
+  expect(input: ExpectInput): Promise<StepResult> {
+    return this.guardSecrets(() => this.performExpect(input));
+  }
+
+  private async performAct(input: ActInput): Promise<StepResult> {
     let entry: RecordedAction;
     this.stepId = input.step_id;
     const mark = this.log.mark;
@@ -355,7 +394,7 @@ export class Session {
   }
 
   /** Check an expectation now (polling like a web-first assertion) and record it if it holds. */
-  async expect(input: ExpectInput): Promise<StepResult> {
+  private async performExpect(input: ExpectInput): Promise<StepResult> {
     const timeout = this.opts.timeout ?? 5000;
     let entry: RecordedExpect;
     this.stepId = input.step_id;
@@ -591,4 +630,25 @@ function waitForDomQuiet({ quietMs, maxMs }: { quietMs: number; maxMs: number })
     quiet = setTimeout(done, quietMs);
     const hard = setTimeout(done, maxMs);
   });
+}
+
+export const REDACTED = '[redacted secret]';
+
+/**
+ * Replace each secret value in `text`. Values of four characters or more are replaced wherever they
+ * appear; shorter ones only where a snapshot shows a field's value (at the end of a line after ": "),
+ * so a one-letter password doesn't shred unrelated text.
+ */
+export function redactSecrets(text: string, secrets: readonly string[]): string {
+  let out = text;
+  for (const value of [...secrets].sort((a, b) => b.length - a.length)) {
+    if (!value) continue;
+    if (value.length >= 4) {
+      out = out.split(value).join(REDACTED);
+    } else {
+      const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      out = out.replace(new RegExp(`(: )${escaped}$`, 'gm'), `$1${REDACTED}`);
+    }
+  }
+  return out;
 }

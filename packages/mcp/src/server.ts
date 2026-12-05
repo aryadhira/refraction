@@ -8,6 +8,7 @@ import {
 } from '@refraction/core';
 import { z } from 'zod';
 import { ApprovalTokens, askUser, type ElicitContext } from './approval';
+import { checkEnvTool } from './check-env';
 import {
   deleteFlowTool,
   getFlowTool,
@@ -17,6 +18,8 @@ import {
   saveFlowTool,
   statusView,
 } from './flows';
+import { initTool } from './init';
+import { registerPrompts } from './prompts';
 import { projectDir, Recorder } from './recording-state';
 import { resetTool } from './reset';
 import { chooseFlows, executeRun, getRunTool, reportTool, runView } from './runs';
@@ -24,6 +27,7 @@ import { chooseFlows, executeRun, getRunTool, reportTool, runView } from './runs
 export const VERSION = '0.0.0';
 
 const INSTRUCTIONS = `Refraction records user flows in a real browser and turns them into Playwright tests.
+New project: start with refraction_init (or the "setup" prompt), then refraction_check_env, and fix what it lists.
 Workflow: refraction_flow_save (plain-language steps and expectations, as a draft) → show the flow to the user →
 refraction_flow_approve (only after the user confirms; never on their behalf) → refraction_record_start with the flow_id
 (the login flow "_login.<persona>" first, kind "login") → read the snapshot → refraction_act / refraction_expect using refs
@@ -67,7 +71,7 @@ function guarded<A, R>(fn: (args: A, ctx: ElicitContext) => Promise<R>) {
 export function createServer(recorder = new Recorder()): McpServer {
   const server = new McpServer(
     { name: 'refraction', version: VERSION },
-    { capabilities: { tools: {} }, instructions: INSTRUCTIONS },
+    { capabilities: { tools: {}, prompts: {} }, instructions: INSTRUCTIONS },
   );
 
   const tokens = new ApprovalTokens();
@@ -365,6 +369,48 @@ export function createServer(recorder = new Recorder()): McpServer {
   );
 
   server.registerTool(
+    'refraction_init',
+    {
+      description:
+        'Set up Refraction in this project: detects the framework, package manager and dev server URL, and writes .refraction/config.yaml, .gitignore lines, an EMPTY .env.refraction for the test users, and a draft login flow per test user. Never overwrites a file, never installs packages, downloads browsers or starts the dev server: it returns the commands for that. Ask the user which test users (personas) exist first. Never ask the user for passwords: they fill in .env.refraction themselves. add_agent_rule only when the user wants it.',
+      inputSchema: z.object({
+        base_url: z
+          .string()
+          .optional()
+          .describe('The dev server URL, if detection should not decide'),
+        personas: z
+          .array(
+            z.object({
+              name: z.string().describe('lower snake case, e.g. "admin"'),
+              description: z.string().optional(),
+            }),
+          )
+          .optional()
+          .describe('The test users; default one persona "user"'),
+        add_agent_rule: z
+          .boolean()
+          .optional()
+          .describe('Only if the user asked for the agent rule'),
+        agent_rule_target: z.enum(['CLAUDE.md', 'AGENTS.md', 'cursor']).optional(),
+      }),
+    },
+    guarded(async (args) => ok(await initTool(projectDir(), args))),
+  );
+
+  server.registerTool(
+    'refraction_check_env',
+    {
+      description:
+        'Check that everything needed to record and run flows is in place, in the order a new user runs into it: config, allowed host, dev server, @playwright/test, browsers, test-user credentials (only whether they are set, never their values) and each login flow. Returns ready, the blockers in order with the exact fix for each, and next_step. try_login really signs in with the recorded login flow; only when the user wants it.',
+      inputSchema: z.object({
+        persona: z.string().optional().describe('Check only this test user'),
+        try_login: z.boolean().optional().describe('Really sign in with the recorded login flow'),
+      }),
+    },
+    guarded(async (args) => ok(await checkEnvTool(projectDir(), args))),
+  );
+
+  server.registerTool(
     'refraction_reset',
     {
       description:
@@ -393,6 +439,8 @@ export function createServer(recorder = new Recorder()): McpServer {
     },
     guarded(async ({ run_id }) => ok(await getRunTool(projectDir(), run_id))),
   );
+
+  registerPrompts(server);
 
   return server;
 }

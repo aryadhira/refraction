@@ -437,3 +437,31 @@ describe('classifyRun', () => {
     });
   });
 });
+
+describe('findProjectPackage', () => {
+  it('finds the project’s own install walking up, and nothing that NODE_PATH would add', async () => {
+    const { findProjectPackage } = await import('../src');
+    const root = await mkdtemp(join(tmpdir(), 'refraction-pkg-'));
+    const app = join(root, 'apps', 'web');
+    await mkdir(join(root, 'node_modules', '@playwright', 'test'), { recursive: true });
+    await writeFile(
+      join(root, 'node_modules', '@playwright', 'test', 'package.json'),
+      '{"version":"1.50.0"}',
+    );
+    await mkdir(app, { recursive: true });
+    expect(findProjectPackage(app, '@playwright/test')).toBe(
+      join(root, 'node_modules', '@playwright', 'test', 'package.json'),
+    );
+    const empty = await mkdtemp(join(tmpdir(), 'refraction-pkg-empty-'));
+    const saved = process.env.NODE_PATH;
+    process.env.NODE_PATH = join(root, 'node_modules');
+    try {
+      expect(findProjectPackage(empty, '@playwright/test')).toBeUndefined();
+    } finally {
+      if (saved === undefined) delete process.env.NODE_PATH;
+      else process.env.NODE_PATH = saved;
+    }
+    await rm(root, { recursive: true, force: true });
+    await rm(empty, { recursive: true, force: true });
+  });
+});

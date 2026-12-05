@@ -1,3 +1,4 @@
+export * from './agent-rule';
 export * from './classify';
 export * from './config';
 export * from './config-file';
@@ -8,6 +9,7 @@ export * from './flow-render';
 export * from './flow-store';
 export * from './guardrails';
 export * from './locator-quality';
+export * from './project-detect';
 export * from './recording';
 export * from './run-result';
 export * from './secrets';
