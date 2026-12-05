@@ -9,6 +9,7 @@ import {
 import { z } from 'zod';
 import { ApprovalTokens, askUser, type ElicitContext } from './approval';
 import { checkEnvTool } from './check-env';
+import { exploreTool } from './explore';
 import {
   deleteFlowTool,
   getFlowTool,
@@ -28,6 +29,7 @@ export const VERSION = '0.0.0';
 
 const INSTRUCTIONS = `Refraction records user flows in a real browser and turns them into Playwright tests.
 New project: start with refraction_init (or the "setup" prompt), then refraction_check_env, and fix what it lists.
+To propose flows: refraction_explore the running app (it never clicks anything), read the code, save drafts (the "propose-flows" prompt).
 Workflow: refraction_flow_save (plain-language steps and expectations, as a draft) → show the flow to the user →
 refraction_flow_approve (only after the user confirms; never on their behalf) → refraction_record_start with the flow_id
 (the login flow "_login.<persona>" first, kind "login") → read the snapshot → refraction_act / refraction_expect using refs
@@ -408,6 +410,32 @@ export function createServer(recorder = new Recorder()): McpServer {
       }),
     },
     guarded(async (args) => ok(await checkEnvTool(projectDir(), args))),
+  );
+
+  server.registerTool(
+    'refraction_explore',
+    {
+      description:
+        "Crawl the running app to see its routes, forms and buttons before proposing flows. It only opens links it finds; it never clicks, types or submits, never follows logout or destructive links, and lists risky controls without touching them. With a persona, it uses that test user's recorded login. Returns a compact site map; the full data is in .refraction/explore/latest.json.",
+      inputSchema: z.object({
+        persona: z
+          .string()
+          .optional()
+          .describe('Crawl as this test user (its login flow must be recorded)'),
+        start_path: z
+          .string()
+          .optional()
+          .describe('Where to start, e.g. "/dashboard"; default "/"'),
+        max_pages: z
+          .number()
+          .int()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe('Lower the page limit from the config'),
+      }),
+    },
+    guarded(async (args) => ok(await exploreTool(projectDir(), args))),
   );
 
   server.registerTool(

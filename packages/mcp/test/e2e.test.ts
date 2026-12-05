@@ -105,6 +105,7 @@ describe('M0 record → codegen → replay through MCP', () => {
       'refraction_act',
       'refraction_check_env',
       'refraction_expect',
+      'refraction_explore',
       'refraction_flow_approve',
       'refraction_flow_delete',
       'refraction_flow_get',

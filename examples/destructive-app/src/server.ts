@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { DRIFT_MODES, type DriftMode, driftPage, pages } from './pages';
+import { DRIFT_MODES, type DriftMode, driftPage, itemPage, pages } from './pages';
 
 export interface LedgerEntry {
   method: string;
@@ -69,6 +69,12 @@ export async function startServer(port = 0): Promise<{
     if (path === '/favicon.ico') {
       res.statusCode = 204;
       res.end();
+      return;
+    }
+    const item = /^\/items\/(\d+)$/.exec(path);
+    if (item && req.method === 'GET') {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      res.end(itemPage(Number(item[1])));
       return;
     }
     if (path === '/drift' && req.method === 'GET') {

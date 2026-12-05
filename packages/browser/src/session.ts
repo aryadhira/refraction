@@ -522,7 +522,7 @@ export class Session {
    * routes without a page load, so besides load states we wait until the DOM stops changing.
    * This only affects what the agent sees; generated specs rely on Playwright's auto-waiting.
    */
-  private async settle(): Promise<void> {
+  async settle(): Promise<void> {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         await this.page.waitForLoadState('domcontentloaded');

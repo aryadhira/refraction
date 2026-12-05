@@ -168,3 +168,19 @@ describe('the /counter page', () => {
     expect((await post('/api/counter/add')).items).toBe(1);
   });
 });
+
+describe('the catalog', () => {
+  let app: DestructiveApp;
+  beforeAll(async () => {
+    app = await startDestructiveApp();
+  });
+  afterAll(() => app.close());
+
+  it('links to 40 items and 4 more pages, and serves every item', async () => {
+    const html = await (await fetch(`${app.url}/catalog`)).text();
+    expect(html.match(/href="\/items\/\d+"/g)).toHaveLength(40);
+    expect(html.match(/href="\/catalog\?page=\d"/g)).toHaveLength(4);
+    expect(await (await fetch(`${app.url}/items/17`)).text()).toContain('Details of item 17.');
+    expect((await fetch(`${app.url}/catalog?page=3`)).status).toBe(200);
+  });
+});

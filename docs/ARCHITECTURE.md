@@ -1,11 +1,11 @@
 # Refraction — Architecture
 
 > Source of truth for components, data flow, formats, data model and tech stack. Read at the start
-> of every session. Status: **M0 implemented** (record → codegen → replay). M1 slices 1 to 4a added
-> guardrails in record and run mode (§2.3), flow files with approval (§2.1, §2.2), a guarded, classified
-> run path with reset, a report and retention (§2.5), and onboarding (`init`, `check_env`, prompts, the
-> agent rule; §2.2). The rest of this document is designed but not yet built (explore, healing, sync,
-> API, web).
+> of every session. Status: **M0 implemented** (record → codegen → replay). **M1 slices 1 to 4
+> implemented:** guardrails in record, run and explore mode (§2.3), flow files with approval (§2.1,
+> §2.2), a guarded, classified run path with reset, a report and retention (§2.5), and onboarding and
+> exploration (`init`, `check_env`, `explore`, prompts, the agent rule; §2.2). The rest of this
+> document is designed but not yet built (healing, sync, API, web).
 
 ## 1. Overview
 
@@ -114,7 +114,7 @@ Each tool returns structured JSON plus a short `next_step` hint. Each descriptio
 
 | Tool                  | Purpose                                    | Key inputs                                         | Output                                                                                                 |
 | --------------------- | ------------------------------------------ | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `refraction_explore`  | Crawl the app as a persona (bounded)       | `persona`, `start_path?`, `max_pages` (default 30) | Page map: routes, titles, forms, interactive elements (roles and names), links, risky elements flagged |
+| `refraction_explore`  | Crawl the running app, GET only, never acting (ADR-0029) | `persona?`, `start_path?`, `max_pages?` (lowers `explore.max_pages`) | Compact site map: routes (title, heading, forms as field labels, buttons, risky controls with reason, tables, `more_like_this`), layout, skipped links with reasons, stop reason; full data in `.refraction/explore/latest.json` |
 | `refraction_snapshot` | Accessibility snapshot of the current page | none                                               | Element tree with stable `ref`s for actions                                                            |
 
 **Flows**
@@ -150,7 +150,8 @@ Each tool returns structured JSON plus a short `next_step` hint. Each descriptio
 **MCP prompts** (all arguments optional; Claude Code lists them as slash commands): `setup` (guided
 onboarding: test users, credentials filled in by the user, `check_env`, approving and recording each
 login, the agent rule), `verify-feature` (after a change: run the affected flows and act on each class),
-and `propose-flows` (planned with `explore`: turn the site map plus the code into draft flows).
+and `propose-flows` (explore, read the code, save draft flows with expectations from the code and
+the user's intent, approve only what the user confirms).
 
 **Onboarding (ADR-0028).** `refraction_init` detects the framework, package manager and dev script
 from `package.json` and probes which candidate URL answers. It writes, only in the project and only by
@@ -182,8 +183,8 @@ changes, and nothing outside the markers is touched:
 
 Applies to everything in Refraction's own browser. Enforced in code; the agent cannot override it,
 only the user via config (ADR-0009, scope in ADR-0020). **Status:** layers 1 to 4 are enforced in
-record mode (`Session`) and in run mode (the generated support file, §2.5). Explore mode is planned
-for a later M1 slice; `refraction_explore` doesn't exist yet.
+record mode (`Session`), in run mode (the generated support file, §2.5) and in explore mode
+(`refraction_explore`, ADR-0029).
 The engine itself is pure (`packages/core/src/guardrails/`): it decides, the session enforces.
 
 **Layer 1: host allowlist.** Allowed by default: `localhost`, `127.0.0.1`, `::1`, `*.localhost`,
@@ -225,7 +226,7 @@ through an aria snapshot, which would invalidate the agent's refs (ADR-0019). Th
 
 | Mode    | Risky action                                                                                                                        |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Explore | Never performed; recorded as "risky element found, skipped". Also skips logout links and risky GET paths. (planned)                  |
+| Explore | Nothing is ever clicked: the crawl only follows found links. Risky controls are listed with the reason; logout links, destructive GET paths, downloads and other hosts are not followed and are reported. |
 | Record  | Refused (`needs_approval`) unless the user approved that step in the flow's approval (ADR-0021). An approved step allows risky actions on **one element**, the requests it causes, and its first dialog; layers 1 and 2 are never lifted. Every such action is listed in the recording and in `refraction_record_finish`. |
 | Run     | Enforced by the generated support file (§2.5, ADR-0025): the in-page guard stops a risky action unless its target is in `approvedRisky`; the network rules apply as in record mode. A stopped step makes the flow `guardrail_blocked`. |
 
@@ -395,6 +396,7 @@ repo/
 │   ├── recordings/*.json      # committed: recorded steps; specs are generated from these
 │   ├── fixtures/              # committed: upload files, test data
 │   ├── .auth/                 # gitignored: storage states
+│   ├── explore/               # gitignored: latest.json and the newest five crawls
 │   └── runs/<run id>/         # gitignored: run.json, playwright.json, evidence/, results/
 ├── tests/refraction/
 │   ├── playwright.config.ts   # generated, committed
@@ -593,3 +595,4 @@ refraction/
 | 2026-11-25 | §2.3 run mode; §2.5 generated support file, regeneration, evidence, run folder and the classification rules (with `unknown`); §3.1 file tree and `run` config | plan 00004, ADR-0024 … ADR-0026 |
 | 2026-11-25 | §2.2 `refraction_reset` and `refraction_report` as built; §2.5 reset, report and retention; §3.1 `reset_command` and `run.keep_runs` | plan 00005, ADR-0027 |
 | 2026-12-05 | §2.2 onboarding as built: `init` and `check_env` inputs and outputs, prompts `setup` and `verify-feature`, credential redaction, the agent rule block and its current text, `.mdc` for Cursor | plan 00006, ADR-0028 |
+| 2026-12-05 | §2.2 `refraction_explore` and `propose-flows` as built; §2.3 explore mode; §3.1 `.refraction/explore/` | plan 00007, ADR-0029 |

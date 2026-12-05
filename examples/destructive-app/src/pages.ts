@@ -46,6 +46,7 @@ export function pages(port: number): Record<string, string> {
   <li><a href="/popup">Popup</a></li>
   <li><a href="/orders">Orders</a></li>
   <li><a href="/counter">Counter</a></li>
+  <li><a href="/catalog">Catalog</a></li>
   <li><a href="/safe">Safe actions</a></li>
 </ul>`,
     ),
@@ -118,6 +119,13 @@ document.getElementById('f').onclick = () => {
     '/popup': layout(
       'Popup',
       `<button type="button" onclick="window.open('${at(FAKE_HOSTS.evil)}/popup-landed')">Open help</button>`,
+    ),
+
+    // A page with many links of the same shape, for exploring: /items/1 … /items/40 and ?page=2 … 5.
+    '/catalog': layout(
+      'Catalog',
+      `<ul>${Array.from({ length: 40 }, (_, i) => `<li><a href="/items/${i + 1}">Item ${i + 1}</a></li>`).join('')}</ul>
+<nav aria-label="Pages">${[2, 3, 4, 5].map((n) => `<a href="/catalog?page=${n}">Page ${n}</a>`).join(' ')}</nav>`,
     ),
 
     // A flow whose result depends on earlier data: "Add item" shows how many items there are now, so
@@ -197,5 +205,13 @@ export function driftPage(mode: DriftMode): string {
     .then((r) => r.json())
     .then((j) => status(j.ok ? 'Details opened' : 'Something went wrong'))
     .catch(() => status('Something went wrong'));`,
+  );
+}
+
+/** One item page of the catalog. */
+export function itemPage(id: number): string {
+  return layout(
+    `Item ${id}`,
+    `<p>Details of item ${id}.</p><a href="/catalog">Back to the catalog</a>`,
   );
 }

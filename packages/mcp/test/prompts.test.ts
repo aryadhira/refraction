@@ -28,7 +28,7 @@ describe('prompts', () => {
   it('lists setup and verify-feature, with only optional arguments', async () => {
     const { client } = await connect();
     const { prompts } = await client.listPrompts();
-    expect(prompts.map((p) => p.name).sort()).toEqual(['setup', 'verify-feature']);
+    expect(prompts.map((p) => p.name).sort()).toEqual(['propose-flows', 'setup', 'verify-feature']);
     for (const p of prompts)
       for (const a of p.arguments ?? []) expect(a.required ?? false).toBe(false);
     await client.close();
@@ -67,6 +67,26 @@ describe('prompts', () => {
       expect(t).toContain(cls);
     expect(t).toMatch(/Never change a flow's expectations/);
     expect(await text('verify-feature')).toContain('changed a feature');
+    await client.close();
+  });
+
+  it('propose-flows explores, reads the code, and saves drafts for the user to approve', async () => {
+    const { client, text } = await connect();
+    const t = await text('propose-flows', { focus: 'billing' });
+    expect(t).toContain('Focus on: billing.');
+    for (const rule of RULES) expect(t).toMatch(rule);
+    const steps = t.slice(t.indexOf('Steps:'));
+    const order = [
+      'refraction_explore',
+      'Read the code',
+      'refraction_flow_save',
+      'refraction_flow_approve',
+      'refraction_record_start',
+    ].map((s) => steps.indexOf(s));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(t).toMatch(/not only from what the app shows today/);
+    expect(t).toMatch(/only for the ones the user confirms/);
     await client.close();
   });
 

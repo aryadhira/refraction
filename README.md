@@ -17,7 +17,7 @@
 > to end. **Recording and running are guarded** (see [Guardrails](#guardrails)), flows are files you
 > approve (see [Flows and approval](#flows-and-approval)), and every run says what kind of failure
 > it found (see [What a run tells you](#what-a-run-tells-you)), with an HTML report to open, and
-> `init` and `check_env` set a project up. App exploration and the web portal are **not built yet** (see the
+> `init`, `check_env` and `explore` set a project up. The web portal is **not built yet** (see the
 > [roadmap](docs/PROJECT_PLAN.md#6-milestones)). Use dev or test environments only. Never point
 > Refraction at a production app.
 
@@ -175,6 +175,11 @@ or pick the **`setup`** prompt (Claude Code lists it among the slash commands, a
    `.cursor/rules/refraction.mdc` that makes the agent re-run the affected flows after every feature.
    It is written only if you say so, and only between its own markers.
 
+Then ask the agent to **propose flows** (or pick the **`propose-flows`** prompt). It calls
+`refraction_explore`, which visits your running app by following its links only (it never clicks,
+types or submits, never follows a logout or a destructive link, and lists risky buttons without
+touching them), reads your code, and saves five to ten flows as drafts for you to approve.
+
 After a change, the **`verify-feature`** prompt runs the affected flows and tells the agent what to do
 with each result.
 
@@ -278,6 +283,7 @@ to someone. Ask your agent for it with `refraction_report`. Refraction keeps the
 |---|---|
 | `refraction_init` | Sets the project up: detects the dev server, writes the config, an empty `.env.refraction`, `.gitignore` lines and draft login flows; the agent rule on request. |
 | `refraction_check_env` | Lists what is still missing to record and run, in order, with the fix for each. |
+| `refraction_explore` | Crawls the running app by its links only, never acting; returns a compact site map (full data in `.refraction/explore/latest.json`). |
 | `refraction_flow_save` | Creates or updates a flow as a draft. Status and approval can't be set here. |
 | `refraction_flow_list` | Lists flows with the status that counts, and why if a flow was edited after approval. |
 | `refraction_flow_get` | One flow: steps, status, approval, whether it has a recording. |

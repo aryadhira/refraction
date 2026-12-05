@@ -51,6 +51,22 @@ Steps:
 5. Tell the user the result in a sentence or two, and offer the report (refraction_report).`;
 }
 
+export function proposeFlowsPrompt(focus?: string): string {
+  const scope = focus?.trim() ? ` Focus on: ${focus.trim()}.` : '';
+  return `Propose user flows for Refraction to test, for the user to approve.${scope}
+
+${RULES}
+
+Steps:
+1. Call refraction_explore (with the persona whose pages matter, if its login is recorded) to see the app's routes, forms and buttons. Risky controls are listed, never clicked.
+2. Read the code behind those routes: the forms, their validation, what happens on success and on error, and who may do what.
+3. Pick five to ten flows, the critical ones first: the paths that make the app useful or make money (sign-up and login are recorded separately as login flows), then the most used ones. Skip what refraction_flow_list already has.
+4. For each flow write: the persona, a plain-language name, short steps a person would follow, and what they should see after the important steps. Take the expectations from the code and from what the user wants, not only from what the app shows today, so a bug is not written down as expected. Mark any step that deletes, pays or sends as risky: it needs the user's approval.
+5. Save each one with refraction_flow_save. They are drafts.
+6. Show the user the list in plain language, ask which to keep or change, change them with refraction_flow_save, and call refraction_flow_approve only for the ones the user confirms (with approved_risky_steps only where they agreed to the risky step).
+7. Record the approved flows one by one with refraction_record_start.`;
+}
+
 const message = (text: string) => ({
   messages: [{ role: 'user' as const, content: { type: 'text' as const, text } }],
 });
@@ -67,6 +83,21 @@ export function registerPrompts(server: McpServer): void {
       }),
     },
     ({ personas }) => message(setupPrompt(personas)),
+  );
+  server.registerPrompt(
+    'propose-flows',
+    {
+      title: 'Propose flows with Refraction',
+      description:
+        'Explore the app, read the code, and propose the flows worth testing, as drafts for the user to approve.',
+      argsSchema: z.object({
+        focus: z
+          .string()
+          .optional()
+          .describe('A part of the app to focus on, for example "billing"'),
+      }),
+    },
+    ({ focus }) => message(proposeFlowsPrompt(focus)),
   );
   server.registerPrompt(
     'verify-feature',

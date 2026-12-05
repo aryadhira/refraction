@@ -35,6 +35,7 @@
 | ADR-0026 | Classification rules, evidence and the `unknown` class (refines ARCHITECTURE §2.5) | Accepted | 2026-11-25 |
 | ADR-0027 | The reset command, the static HTML report and run retention (refines ADR-0007, ADR-0024) | Accepted | 2026-11-25 |
 | ADR-0028 | Onboarding: what init writes, credentials never in chat or tool results, the agent rule block (refines ADR-0006, ADR-0007) | Accepted | 2026-12-05 |
+| ADR-0029 | The explore contract: a GET-only crawl of found links, never acting (refines ADR-0009, ADR-0020) | Accepted | 2026-12-05 |
 
 ## Log
 
@@ -938,6 +939,53 @@ be unsafe; doing too little leaves setup as manual as it was.
   that.
 - Detection is a heuristic; the probe and the `base_url` input decide.
 
+### ADR-0029: The explore contract: a GET-only crawl of found links, never acting (refines ADR-0009, ADR-0020)
+
+- **Date:** 2026-12-05
+- **Status:** Accepted
+- **Source:** plan 00007 (analysis 00007, E1 from analysis 00003)
+
+**Context**
+The agent proposes better flows when it has seen the app, not only its code. Exploring means
+visiting pages of an app that may delete, pay or send, as a signed-in user, with nobody watching.
+It also has to produce something a model can read: real apps have hundreds of URLs.
+
+**Decision**
+1. **Never act.** `refraction_explore` only navigates to links it found (`a[href]`) and reads each
+   page. It never clicks, types or submits, in the guarded session (network rules, dismissed dialogs,
+   blocked downloads and service workers).
+2. **Links not followed** (reported with the reason): logout links (by path or text, English and
+   Indonesian), destructive GET paths (the guard's rule), downloads, other origins, non-HTTP links.
+3. **Risky controls are listed, never touched:** each button and submit is judged with the same
+   `assessAction` as recording and running, in explore mode, and shown with its reason; a form posting
+   to a destructive path is marked.
+4. **Bounded:** `explore.max_pages`, `max_depth` and `max_seconds` from the config (the tool may only
+   lower the page limit); routes are collapsed by template (numbers, UUIDs and long hex become `:id`,
+   query values are ignored), at most two samples each, the rest counted.
+5. **Output:** a compact site map as the tool result (routes with title, heading, forms as field
+   labels and submit, buttons, risky controls, tables; layout listed once; what was skipped; why it
+   stopped), cut to about 24 KB, and the full data in `.refraction/explore/<id>.json` and
+   `latest.json` (gitignored; the newest five kept). Credentials are redacted from both, string by
+   string (ADR-0028).
+6. **Proposing flows** stays with the agent and the user: the `propose-flows` prompt combines the map
+   with the code, writes expectations from the code and the user's intent (not only from what the app
+   shows today), marks risky steps, saves drafts, and approves only what the user confirms.
+
+**Alternatives considered**
+
+1. Click non-risky buttons to open menus and tabs (E2): deferred; harder to prove safe and much larger
+   output.
+2. Aria snapshots per page: rejected for the map; three to four times larger than the DOM summary on
+   the demo app (analysis 00007).
+3. Return everything in the tool result: rejected; does not fit a model's context on a real app.
+
+**Consequences**
+- A link that changes data behind an innocent path (for example `/jobs/run`) would be followed. The
+  crawl only ever runs against the dev app (layer 1) and the rule is stated here.
+- Apps that navigate with buttons and client-side routing show fewer pages (E1 sees only links).
+- On the demo and test apps the map is small (about 690 tokens for 15 pages of the destructive app,
+  235 for the demo app); real apps will be larger, which the budget and the file handle.
+
 ## Revision history
 
 | Date       | Change                                                                                  | Ref             |
@@ -951,3 +999,4 @@ be unsafe; doing too little leaves setup as manual as it was.
 | 2026-11-25 | Added ADR-0024 (generated support file), ADR-0025 (run-mode guard), ADR-0026 (classification) | plan 00004 |
 | 2026-11-25 | Added ADR-0027 (reset command, HTML report, run retention) | plan 00005 |
 | 2026-12-05 | Added ADR-0028 (onboarding, credentials out of chat and tool results, agent rule block) | plan 00006 |
+| 2026-12-05 | Added ADR-0029 (the explore contract) | plan 00007 |

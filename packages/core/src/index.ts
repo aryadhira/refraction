@@ -2,6 +2,7 @@ export * from './agent-rule';
 export * from './classify';
 export * from './config';
 export * from './config-file';
+export * from './explore';
 export * from './flow';
 export * from './flow-file';
 export * from './flow-lifecycle';
