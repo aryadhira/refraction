@@ -36,6 +36,7 @@
 | ADR-0027 | The reset command, the static HTML report and run retention (refines ADR-0007, ADR-0024) | Accepted | 2026-11-25 |
 | ADR-0028 | Onboarding: what init writes, credentials never in chat or tool results, the agent rule block (refines ADR-0006, ADR-0007) | Accepted | 2026-12-05 |
 | ADR-0029 | The explore contract: a GET-only crawl of found links, never acting (refines ADR-0009, ADR-0020) | Accepted | 2026-12-05 |
+| ADR-0030 | Distribution: a public scoped npm package, published from M1 slice 5 | Accepted | 2026-12-05 |
 
 ## Log
 
@@ -986,6 +987,52 @@ It also has to produce something a model can read: real apps have hundreds of UR
 - On the demo and test apps the map is small (about 690 tokens for 15 pages of the destructive app,
   235 for the demo app); real apps will be larger, which the budget and the file handle.
 
+### ADR-0030: Distribution: a public scoped npm package, published from M1 slice 5
+
+- **Date:** 2026-12-05
+- **Status:** Accepted
+- **Source:** discussion (2026-12-05, before the slice 5 analysis)
+
+**Context**
+Refraction runs on the user's machine (ADR-0006), so users must install it. Today that means cloning
+the repo, installing pnpm, building, and registering `packages/mcp/dist/index.mjs`: a contributor's
+setup, not a user's. npm publish was planned for M4, which would leave the M2 beta users on that
+contributor setup, and would make the M1 exit criterion (install to first green flow in under 15
+minutes) measure an install no real user will do.
+
+**Decision**
+1. The MCP server is published to the **public npm registry** as the scoped package
+   **`@<scope>/refraction`**, where `<scope>` is the owner's npm user or organization (filled in when
+   the package is first published).
+2. Users install and register it with **one line**, without GitHub or a clone:
+   `claude mcp add refraction -- npx -y @<scope>/refraction` (the same command form for other MCP
+   hosts). Everything after that is the in-chat onboarding (ADR-0028).
+3. **npm publish moves from M4 to M1 slice 5**, so the timed validation and the M2 beta use the real
+   install. Only the publish moves: billing, the landing page, the docs site and the MCP directory
+   listings stay in M4.
+4. The package is the existing `packages/mcp` bundle (internal `@refraction/*` packages bundled, npm
+   dependencies external); the repository and the other packages are not published.
+
+**Alternatives considered**
+
+1. Publish in M4 as planned: rejected; beta users and the timed validation would use a clone-and-build
+   install that real users never do.
+2. A private npm package: rejected; it needs a paid npm organization and an access token per user,
+   which adds friction to the one-line install.
+3. Install from GitHub (`npx github:…`): rejected; it needs access to the repo and builds on the
+   user's machine.
+4. Unscoped names (`refraction`, `refraction-mcp`): not chosen; the scope avoids name squatting
+   issues and ties the package to its owner.
+
+**Consequences**
+- Slice 5 adds packaging work: the package name, version, license and README; checking that the bundle
+  installs and runs from an empty folder on a clean machine; and a publish step (run by the owner).
+- The published bundle is public code. Credentials, flows and specs are unaffected: they stay in the
+  user's repo and machine (ADR-0006, ADR-0007).
+- Still open for slice 5: the license, the update policy (`@latest` or not in the command), and
+  whether the guardrail gate must pass before every publish.
+- Closes PROJECT_PLAN §7 question 4 (package name), apart from filling in the scope.
+
 ## Revision history
 
 | Date       | Change                                                                                  | Ref             |
@@ -1000,3 +1047,4 @@ It also has to produce something a model can read: real apps have hundreds of UR
 | 2026-11-25 | Added ADR-0027 (reset command, HTML report, run retention) | plan 00005 |
 | 2026-12-05 | Added ADR-0028 (onboarding, credentials out of chat and tool results, agent rule block) | plan 00006 |
 | 2026-12-05 | Added ADR-0029 (the explore contract) | plan 00007 |
+| 2026-12-05 | Added ADR-0030 (public scoped npm package, published from M1 slice 5) | discussion |

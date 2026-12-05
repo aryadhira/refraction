@@ -96,9 +96,13 @@ stateDiagram-v2
 
 ### 2.2 MCP server (`packages/mcp`)
 
-**Distribution:** npm package (name TBD, see PROJECT_PLAN §7), started with `npx -y <package>`;
-stdio transport; installs Playwright Chromium on first run. Launch hosts: Claude Code, Cursor,
-Codex (Windsurf and VS Code best-effort).
+**Distribution:** the public npm package `@<scope>/refraction` (the owner's npm scope, filled in at
+the first publish; see ADR-0030), published from M1 slice 5. Users register it with one line, no
+clone: `claude mcp add refraction -- npx -y @<scope>/refraction`. The package is the `packages/mcp`
+bundle (internal `@refraction/*` packages bundled, npm dependencies external). Stdio transport. It
+never downloads browsers itself: `refraction_check_env` gives the `playwright install chromium`
+command to run (ADR-0028). Launch hosts: Claude Code, Cursor, Codex (Windsurf and VS Code
+best-effort).
 
 Each tool returns structured JSON plus a short `next_step` hint. Each description says when to use it.
 
@@ -537,7 +541,7 @@ ShareLink(id, run_id, token_hash, expires_at, created_by)
 
 | Part                    | Where                                                     |
 | ----------------------- | --------------------------------------------------------- |
-| MCP server              | npm package, runs locally via `npx`                       |
+| MCP server              | public npm package `@<scope>/refraction`, runs locally via `npx` (ADR-0030) |
 | API (`apps/api`)        | Railway or Fly.io (Cloudflare Workers is an option later) |
 | Portal SPA (`apps/web`) | Cloudflare Pages                                          |
 | Database                | Neon (Postgres)                                           |
@@ -596,3 +600,4 @@ refraction/
 | 2026-11-25 | §2.2 `refraction_reset` and `refraction_report` as built; §2.5 reset, report and retention; §3.1 `reset_command` and `run.keep_runs` | plan 00005, ADR-0027 |
 | 2026-12-05 | §2.2 onboarding as built: `init` and `check_env` inputs and outputs, prompts `setup` and `verify-feature`, credential redaction, the agent rule block and its current text, `.mdc` for Cursor | plan 00006, ADR-0028 |
 | 2026-12-05 | §2.2 `refraction_explore` and `propose-flows` as built; §2.3 explore mode; §3.1 `.refraction/explore/` | plan 00007, ADR-0029 |
+| 2026-12-05 | §2.2 distribution: public scoped npm package `@<scope>/refraction`, one-line `npx` install, published from M1 slice 5; §6 deployment row | ADR-0030 |

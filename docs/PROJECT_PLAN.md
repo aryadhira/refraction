@@ -123,10 +123,10 @@ Deliberately cut from v1:
 | Feature                                                                                                                                               | Milestone |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
 | Browser session (no guardrails), `refraction_act`, recorder → codegen → replay, persona login setup flows                                              | M0        |
-| init, check_env, explore, flows CRUD and approve, record, run, classifier, local HTML report, guardrail layers 1–4, agent rule (Claude Code + Cursor) | M1        |
+| init, check_env, explore, flows CRUD and approve, record, run, classifier, local HTML report, guardrail layers 1–4, agent rule (Claude Code + Cursor), npm publish of the MCP server (ADR-0030) | M1        |
 | Heal flow, Codex support, beta fixes                                                                                                                  | M2        |
 | Portal: auth, API keys, sync, runs, run detail, flow mirror, share links, retention                                                                   | M3        |
-| Billing (Free/Pro), landing page, docs, npm publish, MCP directory listings                                                                           | M4        |
+| Billing (Free/Pro), landing page, docs, MCP directory listings                                                                                        | M4        |
 
 ### 5.3 Monetization (ADR-0010)
 
@@ -144,10 +144,10 @@ convenience, memory and proof; no credits until there are cloud features that co
 | Milestone                       | Status      | Scope                                                                                                                                                                                      | Exit criteria                                                                                                                                          | Estimate  |
 | ------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- |
 | **M0: Spike**                   | Done (2026-11-24) | Monorepo scaffold, demo app with seeded personas, browser session + `refraction_act` + record → codegen → replay. Guardrails moved to M1 (analysis 00002). Prove "AI decides, Refraction records deterministically" in Claude Code. | One flow recorded by Claude Code and replayed green 10/10 times                                                                                        | 1–2 weeks |
-| **M1: MCP core**                | In progress: slices 1 to 4 (guardrails; flow files and approval; guarded, classified runs with reset, report and retention; onboarding and explore) done; 5 (validation on sample apps, the timed install) to go; plans in `docs/plans/`, split per analysis 00003 | Everything in §5.2 for M1                                                                                                                                                                  | Install → first green flow in under 15 min on 3 sample apps (Next.js, Vite + React, one other); zero guardrail misses on a destructive-action test app | 4–6 weeks |
+| **M1: MCP core**                | In progress: slices 1 to 4 (guardrails; flow files and approval; guarded, classified runs with reset, report and retention; onboarding and explore) done; 5 (validation on sample apps, the timed install, and the first npm publish, ADR-0030) to go; plans in `docs/plans/`, split per analysis 00003 | Everything in §5.2 for M1                                                                                                                                                                  | Install → first green flow in under 15 min on 3 sample apps (Next.js, Vite + React, one other); zero guardrail misses on a destructive-action test app | 4–6 weeks |
 | **M2: Private beta**            | Not started | 5–10 real users, heal flow, Codex support, fixes                                                                                                                                           | ≥ 5 users with active flows after 2 weeks; ≥ 1 real bug caught per active user; price feedback collected                                               | 3–4 weeks |
 | **M3: Portal**                  | Not started | Portal v1 (see ARCHITECTURE §2.6–2.7)                                                                                                                                                      | Beta users sync runs; share links used by at least 3 users                                                                                             | 3–4 weeks |
-| **M4: Public launch + billing** | Not started | Stripe, Free/Pro limits, landing, docs, npm publish                                                                                                                                        | First paying users                                                                                                                                     | 2 weeks   |
+| **M4: Public launch + billing** | Not started | Stripe, Free/Pro limits, landing, docs (npm publish moved to M1, ADR-0030)                                                                                                                                        | First paying users                                                                                                                                     | 2 weeks   |
 
 Total to public launch: about 3–4 months for 1–2 engineers.
 
@@ -189,8 +189,8 @@ persona and data-factory tooling.
    M1; starting it is optional, from config.
 3. **Frameworks at launch:** Next.js and Vite + React for sure. Which third: Laravel/Blade, Django
    or SvelteKit?
-4. **npm package name and scope:** check availability (`refraction`, `@refraction/mcp`,
-   `refraction-mcp`).
+4. **npm package name and scope:** decided: the public package `@<scope>/refraction`, published
+   from M1 slice 5 (ADR-0030); the scope is the owner's npm user or organization.
 5. **Approval UX:** chat only, or also a local web UI with Approve buttons? Recommendation: chat in
    M1, local UI in M2.
 6. **Launch checklist for the name:** trademark search (USPTO, WIPO Global Brand Database, local
@@ -209,3 +209,4 @@ persona and data-factory tooling.
 | 2026-11-25 | M1 slice 3b done: reset hook, HTML report, run retention | analysis 00006, plan 00005 |
 | 2026-12-05 | M1 slice 4a done: onboarding (`init`, `check_env`, prompts, agent rule); §5.1 steps 2 and 3 as built | analysis 00007, plan 00006 |
 | 2026-12-05 | M1 slice 4b done: `refraction_explore` and the `propose-flows` prompt | analysis 00007, plan 00007 |
+| 2026-12-05 | npm publish moved from M4 to M1 slice 5; package `@<scope>/refraction`, public, one-line `npx` install; §7 question 4 closed | ADR-0030 |
